@@ -1,0 +1,901 @@
+/*!
+ * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
+ * Version 1.0.0
+ *
+ * Installation :
+ *   1. Copier ce fichier dans /config/www/vitocal-card.js
+ *   2. Paramètres > Tableaux de bord > ⋮ > Ressources > Ajouter : /local/vitocal-card.js  (Module JavaScript)
+ *   3. Ajouter une carte :  type: custom:vitocal-card
+ *
+ * Toutes les entités sont détectées automatiquement (plateforme "vicare"), et peuvent être
+ * surchargées via la clé `entities:` (voir README).
+ */
+
+const VC_VERSION = "1.0.0";
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
+/* ------------------------------------------------------------------------------------------ */
+const VC_DEFAULTS = {
+  climate: "climate.e3_vitocal_chauffage",
+  water_heater: "water_heater.e3_vitocal_domestic_hot_water",
+  compressor: "binary_sensor.e3_vitocal_compresseur",
+  compressor_phase: "sensor.e3_vitocal_compressor_phase",
+  circulation_pump: "binary_sensor.e3_vitocal_pompe_de_circulation",
+  frost_protection: "binary_sensor.e3_vitocal_protection_contre_le_gel",
+  one_time_charge: "binary_sensor.e3_vitocal_one_time_charge",
+  outside_temp: "sensor.e3_vitocal_temperature_exterieure",
+  primary_supply: "sensor.e3_vitocal_temperature_d_alimentation_du_circuit_primaire",
+  secondary_supply: "sensor.e3_vitocal_secondary_circuit_supply_temperature",
+  supply_temp: "sensor.e3_vitocal_supply_temperature",
+  return_temp: "sensor.e3_vitocal_temperature_de_retour",
+  dhw_temp: "sensor.e3_vitocal_dhw_storage_temperature",
+  dhw_target: "number.e3_vitocal_dhw_temperature",
+  dhw_mode: "select.e3_vitocal_16_dhw_operating_mode",
+  flow: "sensor.e3_vitocal_volumetric_flow",
+  pressure: "sensor.e3_vitocal_supply_pressure",
+  power: "sensor.e3_vitocal_16_inverter_power",
+  thermal_power: "sensor.puissance_thermique_instantanee",
+  cop: "sensor.cop",
+  spf_total: "sensor.e3_vitocal_seasonal_performance_factor",
+  spf_heating: "sensor.e3_vitocal_seasonal_performance_factor_heating",
+  spf_dhw: "sensor.e3_vitocal_seasonal_performance_factor_domestic_hot_water",
+  energy_today: "sensor.e3_vitocal_consommation_d_energie_aujourd_hui",
+  energy_heating_today: "sensor.e3_vitocal_heating_energy_consumption_today",
+  energy_dhw_today: "sensor.e3_vitocal_dhw_energy_consumption_today",
+  energy_cooling_today: "sensor.e3_vitocal_cooling_electricity_consumption_today",
+  compressor_hours: "sensor.e3_vitocal_compressor_hours",
+  compressor_starts: "sensor.e3_vitocal_compressor_starts",
+  heating_rod_hours: "sensor.e3_vitocal_heating_rod_hours",
+  room_temp: "sensor.sonde_de_temperature_chauffage",
+  condensation_protection: "input_boolean.protection_condensation_plancher",
+  // Entités ViCare désactivées par défaut — détectées automatiquement dès qu'elles sont activées
+  compressor_modulation: null,
+  compressor_inlet_temp: null,
+  compressor_outlet_temp: null,
+  compressor_outlet_pressure: null,
+  compressor_inlet_pressure: null,
+  liquid_temp: null,
+  pump_rotation: null,
+  dhw_charging: null,
+  dhw_active: null, // capteur optionnel (template) qui force la détection "production ECS"
+};
+
+// clé carte -> [domaine, [translation_key ViCare par ordre de préférence]]
+const VC_DISCOVERY = {
+  climate: ["climate", null],
+  water_heater: ["water_heater", null],
+  compressor: ["binary_sensor", ["compressor"]],
+  compressor_phase: ["sensor", ["compressor_phase"]],
+  circulation_pump: ["binary_sensor", ["circulation_pump"]],
+  frost_protection: ["binary_sensor", ["frost_protection"]],
+  one_time_charge: ["binary_sensor", ["one_time_charge"]],
+  dhw_charging: ["binary_sensor", ["domestic_hot_water_charging"]],
+  outside_temp: ["sensor", ["outside_temperature"]],
+  primary_supply: ["sensor", ["primary_circuit_supply_temperature"]],
+  secondary_supply: ["sensor", ["secondary_circuit_supply_temperature"]],
+  supply_temp: ["sensor", ["supply_temperature", "boiler_supply_temperature"]],
+  return_temp: ["sensor", ["return_temperature"]],
+  dhw_temp: ["sensor", ["dhw_storage_temperature", "dhw_storage_top_temperature"]],
+  dhw_target: ["number", ["dhw_temperature"]],
+  dhw_mode: ["select", ["dhw_operating_mode"]],
+  pressure: ["sensor", ["supply_pressure"]],
+  power: ["sensor", ["inverter_power"]],
+  spf_total: ["sensor", ["spf_total"]],
+  spf_heating: ["sensor", ["spf_heating"]],
+  spf_dhw: ["sensor", ["spf_dhw"]],
+  energy_today: ["sensor", ["power_consumption_today"]],
+  energy_heating_today: ["sensor", ["energy_summary_consumption_heating_currentday"]],
+  energy_dhw_today: ["sensor", ["energy_dhw_summary_consumption_heating_currentday"]],
+  energy_cooling_today: ["sensor", ["energy_consumption_cooling_today"]],
+  compressor_hours: ["sensor", ["compressor_hours"]],
+  compressor_starts: ["sensor", ["compressor_starts"]],
+  heating_rod_hours: ["sensor", ["heating_rod_hours"]],
+  compressor_modulation: ["sensor", ["compressor_modulation"]],
+  compressor_inlet_temp: ["sensor", ["compressor_inlet_temperature", "suction_gas_temperature"]],
+  compressor_outlet_temp: ["sensor", ["compressor_outlet_temperature", "hot_gas_temperature"]],
+  compressor_outlet_pressure: ["sensor", ["compressor_outlet_pressure", "hot_gas_pressure"]],
+  compressor_inlet_pressure: ["sensor", ["compressor_inlet_pressure", "suction_gas_pressure"]],
+  liquid_temp: ["sensor", ["condenser_liquid_temperature", "liquid_gas_temperature"]],
+  pump_rotation: ["sensor", ["primary_circuit_pump_rotation"]],
+};
+
+const VC_PHASES = {
+  off: "Arrêt", ready: "Prêt", preparing: "Préparation", heating: "Chauffage", cooling: "Refroidissement",
+  defrost: "Dégivrage", passive_defrost: "Dégivrage passif", preparing_defrost: "Prépa. dégivrage", pause: "Pause",
+};
+const VC_PROGRAMS = {
+  normalHeating: "Normal", normalEnergySaving: "Normal · éco", reducedHeating: "Réduit", reducedEnergySaving: "Réduit · éco",
+  comfortHeating: "Confort", comfortEnergySaving: "Confort · éco", normalCooling: "Froid normal", normalCoolingEnergySaving: "Froid normal · éco",
+  reducedCooling: "Froid réduit", reducedCoolingEnergySaving: "Froid réduit · éco", comfortCooling: "Froid confort",
+  comfortCoolingEnergySaving: "Froid confort · éco", fixed: "Fixe", forcedLastFromSchedule: "Prolongé", frostprotection: "Hors-gel", standby: "Veille",
+};
+const VC_DHW_MODES = { efficient: "Éco", efficient_with_min_comfort: "Éco + confort", off: "Arrêt", comfort: "Confort", eco: "Éco" };
+
+const VC_MODES = {
+  heating:     { label: "Chauffage plancher", color: "#ff8a3d" },
+  dhw:         { label: "Production ECS",     color: "#ff5252" },
+  cooling:     { label: "Rafraîchissement",   color: "#3ddcff" },
+  defrost:     { label: "Dégivrage",          color: "#cfe8ff" },
+  circulation: { label: "Circulation",        color: "#8ea4bd" },
+  standby:     { label: "Veille",             color: "#7d8794" },
+  off:         { label: "Arrêt",              color: "#5d6570" },
+};
+
+const C = {
+  suction: "#5ac8fa", hot: "#ff6b3d", liquid: "#ffad42", exp: "#3f8cff",
+  floorSup: "#ff8a3d", floorRet: "#ffc46b", tankSup: "#ff4d4d", tankRet: "#ff9f80",
+  coolSup: "#3ddcff", coolRet: "#8fd0ff", neuSup: "#93a9c2", neuRet: "#71859b", defSup: "#a9cdf2", defRet: "#7fa7d1",
+  airCold: "#64b5f6", airWarm: "#ffa36b", airNeutral: "#c9d6e3",
+};
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Helpers SVG                                                                                */
+/* ------------------------------------------------------------------------------------------ */
+const pipe = (id, d, cls = "") =>
+  `<g class="pipe ${cls}" id="${id}"><path class="pb" d="${d}"/><path class="pg" d="${d}"/><path class="pc" d="${d}"/><path class="pf" d="${d}"/></g>`;
+
+function serpV(cx, x1, x2, y0, y1, n, topY, botY) {
+  // serpentin vertical (runs horizontaux) pour échangeurs
+  const sp = (y1 - y0) / n, r = sp / 2;
+  let d = `M${cx} ${topY} V${y0} H${x2}`;
+  let right = true;
+  for (let i = 0; i < n; i++) {
+    d += right ? ` a${r} ${r} 0 0 1 0 ${sp}` : ` a${r} ${r} 0 0 0 0 ${sp}`;
+    d += i < n - 1 ? ` H${right ? x1 : x2}` : ` H${cx}`;
+    right = !right;
+  }
+  return d + ` V${botY}`;
+}
+
+function flake(x, y, s = 1) {
+  const l = 7 * s;
+  let p = "";
+  for (let a = 0; a < 180; a += 60) {
+    const r = (a * Math.PI) / 180, dx = Math.cos(r) * l, dy = Math.sin(r) * l;
+    p += `M${(x - dx).toFixed(1)} ${(y - dy).toFixed(1)}L${(x + dx).toFixed(1)} ${(y + dy).toFixed(1)}`;
+  }
+  return p;
+}
+
+function lerpColor(a, b, t) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) + ((((pb >> 16) & 255) - ((pa >> 16) & 255)) * t));
+  const g = Math.round(((pa >> 8) & 255) + ((((pb >> 8) & 255) - ((pa >> 8) & 255)) * t));
+  const bl = Math.round((pa & 255) + (((pb & 255) - (pa & 255)) * t));
+  return "#" + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
+}
+function tempColor(t) {
+  const st = [[15, "#3d7bff"], [30, "#8f6bff"], [40, "#e0609a"], [48, "#ff7a45"], [58, "#ff4b2b"]];
+  if (t == null || isNaN(t)) return "#8f6bff";
+  if (t <= st[0][0]) return st[0][1];
+  for (let i = 1; i < st.length; i++) {
+    if (t <= st[i][0]) return lerpColor(st[i - 1][1], st[i][1], (t - st[i - 1][0]) / (st[i][0] - st[i - 1][0]));
+  }
+  return st[st.length - 1][1];
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ------------------------------------------------------------------------------------------ */
+/*  SVG statique                                                                               */
+/* ------------------------------------------------------------------------------------------ */
+function buildSVG() {
+  const evapCoil = serpV(395, 384, 406, 216, 354, 10, 205, 365);
+  const condCoil = serpV(640, 629, 651, 216, 354, 10, 205, 365);
+  const tankCoil = "M990 195 H1085 a12.5 12.5 0 0 1 0 25 H1015 a12.5 12.5 0 0 0 0 25 H1085 a12.5 12.5 0 0 1 0 25 H1015 a12.5 12.5 0 0 0 0 25 H1085 a12.5 12.5 0 0 1 0 25 H990";
+  const floorCoil = "M985 540 H1130 a10 10 0 0 1 0 20 H1010 a10 10 0 0 0 0 20 H1130 a10 10 0 0 1 0 20 H985";
+
+  let blades = "";
+  for (let i = 0; i < 5; i++) {
+    blades += `<path transform="rotate(${i * 72})" d="M0 -6 C10 -14 22 -40 8 -52 C-6 -58 -14 -34 -6 -10 Z"/>`;
+  }
+  let grille = "";
+  for (let y = 222; y <= 350; y += 8) grille += `<line x1="241" y1="${y}" x2="255" y2="${y}"/>`;
+
+  const bubbles = [[1025, 0], [1048, 0.7], [1072, 1.3], [1092, 0.4], [1036, 1.9], [1082, 2.4], [1058, 1.6]]
+    .map(([x, d], i) => `<circle class="bub" cx="${x}" cy="${330 - (i % 3) * 6}" r="${2.2 + (i % 3) * 0.8}" style="animation-delay:${d}s"/>`).join("");
+
+  const waves = [0, 1, 2].map((i) =>
+    `<path class="wave" style="animation-delay:${i * 0.8}s" d="M1012 ${512} q10 -7 20 0 t20 0 t20 0 t20 0 t20 0 t20 0"/>`).join("");
+
+  const flakesFloor = [[1030, 0], [1070, 1.1], [1110, 0.5], [1050, 1.7], [1095, 2.2]]
+    .map(([x, d]) => `<path class="cf" style="animation-delay:${d}s" d="${flake(x, 488, 0.7)}"/>`).join("");
+
+  const ice = [[115, 218, 1], [250, 226, 0.8], [118, 352, 0.9], [246, 350, 1.1], [180, 212, 0.7], [210, 360, 0.6], [140, 286, 0.6]]
+    .map(([x, y, s], i) => `<path class="ice" style="animation-delay:${i * 0.35}s" d="${flake(x, y, s)}"/>`).join("");
+
+  const arrows = [255, 285, 315].map((y, i) =>
+    `<g class="arr" style="animation-delay:${i * 0.25}s"><path d="M46 ${y} H78"/><path d="M70 ${y - 7} L80 ${y} L70 ${y + 7}"/></g>`).join("");
+
+  return `
+<svg viewBox="0 0 1240 660" xmlns="http://www.w3.org/2000/svg" id="svg" role="img" aria-label="Schéma pompe à chaleur">
+  <defs>
+    <linearGradient id="gUnit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b5462"/><stop offset="1" stop-color="#2a3039"/></linearGradient>
+    <radialGradient id="gFan" cx="0.5" cy="0.5" r="0.5"><stop offset="0.55" stop-color="#14171c"/><stop offset="1" stop-color="#232830"/></radialGradient>
+    <linearGradient id="gTank" x1="0" y1="0" x2="0" y2="1">
+      <stop id="ts1" offset="0" stop-color="#ff5a3c"/><stop id="ts2" offset="0.45" stop-color="#ff7a45"/>
+      <stop id="ts3" offset="0.72" stop-color="#9a5cff"/><stop id="ts4" offset="1" stop-color="#3d7bff"/>
+    </linearGradient>
+    <linearGradient id="gGloss" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.18" stop-color="#fff" stop-opacity="0.22"/>
+      <stop offset="0.32" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="gHx" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#20252c"/><stop offset="1" stop-color="#2b313a"/></linearGradient>
+    <clipPath id="cTank"><rect x="998" y="78" width="114" height="334" rx="57"/></clipPath>
+  </defs>
+
+  <!-- ===== Unité extérieure ===== -->
+  <g id="air" class="clickable" data-e="outside_temp">
+    <path class="thermo" d="M62 170 v22 a7 7 0 1 0 8 0 v-22 a4 4 0 0 0 -8 0z"/>
+    <circle class="thermo-bulb" cx="66" cy="198" r="4"/>
+    <text id="t_out" class="lbl" x="66" y="232" text-anchor="middle">—</text>
+    <g id="arrows">${arrows}</g>
+  </g>
+
+  <g id="unit" class="clickable" data-e="power">
+    <rect x="95" y="200" width="170" height="170" rx="16" fill="url(#gUnit)" stroke="#5d6775" stroke-width="2"/>
+    <rect x="101" y="204" width="158" height="6" rx="3" fill="#ffffff" opacity=".08"/>
+    <circle cx="166" cy="285" r="64" fill="url(#gFan)" stroke="#5d6775" stroke-width="2"/>
+    <circle id="fanring" cx="166" cy="285" r="64" fill="none" stroke-width="3"/>
+    <g transform="translate(166 285)">
+      <g id="fan" class="fan">
+        <circle r="58" fill="transparent"/>
+        ${blades}
+        <circle r="11" class="hub"/>
+      </g>
+    </g>
+    <rect x="236" y="214" width="24" height="142" rx="5" fill="#1f242b" stroke="#5d6775" stroke-width="1.5"/>
+    <g class="grille">${grille}</g>
+    <rect x="112" y="370" width="30" height="8" rx="2" fill="#3a414b"/><rect x="218" y="370" width="30" height="8" rx="2" fill="#3a414b"/>
+    <rect id="frost" x="95" y="200" width="170" height="170" rx="16" fill="#dff1ff"/>
+    <g id="iceg">${ice}</g>
+    <text id="t_power" class="lbl" x="180" y="410" text-anchor="middle">—</text>
+    <text id="t_fan" class="sub" x="180" y="434" text-anchor="middle"></text>
+  </g>
+
+  <!-- ===== Circuit primaire (air / évaporateur) ===== -->
+  ${pipe("a_in", "M265 265 H372")}
+  ${pipe("a_out", "M372 305 H265")}
+  <text id="t_prim" class="sub clickable" data-e="primary_supply" x="318" y="250" text-anchor="middle"></text>
+
+  <!-- ===== Circuit frigorifique ===== -->
+  ${pipe("r_suc", "M395 205 V130 H489")}
+  ${pipe("r_hot", "M545 130 H640 V205")}
+  ${pipe("r_liq", "M640 365 V440 H532")}
+  ${pipe("r_exp", "M502 440 H395 V365")}
+
+  <g id="evap" class="hx clickable" data-e="primary_supply">
+    <rect x="372" y="205" width="46" height="160" rx="12" fill="url(#gHx)" stroke="#3f8cff" stroke-width="2.5" class="hxr"/>
+    ${pipe("c_evap", evapCoil, "coil")}
+  </g>
+  <g id="cond" class="hx clickable" data-e="secondary_supply">
+    <rect x="617" y="205" width="46" height="160" rx="12" fill="url(#gHx)" stroke="#ff6b3d" stroke-width="2.5" class="hxr"/>
+    ${pipe("c_cond", condCoil, "coil")}
+  </g>
+
+  <g id="comp" class="clickable" data-e="compressor_phase">
+    <circle id="compglow" cx="517" cy="130" r="34"/>
+    <circle cx="517" cy="130" r="28" fill="#1d2228" stroke="#68727f" stroke-width="2.5" id="compring"/>
+    <g id="compbody">
+      <rect x="504" y="114" width="26" height="32" rx="8" fill="#3b434e" stroke="#9aa5b1" stroke-width="1.6"/>
+      <path d="M504 124 H530 M504 136 H530" stroke="#9aa5b1" stroke-width="1.4"/>
+    </g>
+  </g>
+  <text id="t_cin" class="sub" x="470" y="112" text-anchor="end"></text>
+  <text id="t_cout" class="sub" x="566" y="112" text-anchor="start"></text>
+  <text id="t_cp" class="sub" x="566" y="90" text-anchor="start"></text>
+  <text id="t_mod" class="lbl" x="517" y="194" text-anchor="middle"></text>
+  <text id="t_phase" class="sub" x="517" y="216" text-anchor="middle"></text>
+
+  <g id="expv">
+    <rect id="expbox" x="502" y="425" width="30" height="30" rx="5" fill="#1d2228" stroke="#68727f" stroke-width="2.2"/>
+    <path d="M508 431 L526 449 M526 431 L508 449" stroke="#9aa5b1" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+  <text id="t_liq" class="sub" x="517" y="484" text-anchor="middle"></text>
+
+  <!-- ===== Circuit eau ===== -->
+  ${pipe("w_ret", "M740 320 H663")}
+  ${pipe("w_tret", "M990 320 H740")}
+  ${pipe("w_fret", "M985 600 H740 V320")}
+  ${pipe("w_out", "M663 250 H738")}
+  ${pipe("w_pv", "M782 250 H836")}
+  ${pipe("w_tsup", "M850 236 V195 H990")}
+  ${pipe("w_fsup", "M850 264 V540 H985")}
+
+  <text id="t_sec" class="sub clickable" data-e="secondary_supply" x="701" y="285" text-anchor="middle"></text>
+  <text id="t_dt" class="sub" x="701" y="350" text-anchor="middle"></text>
+
+  <g id="pump" class="clickable" data-e="circulation_pump">
+    <rect x="752" y="219" width="16" height="9" rx="2" fill="#3b434e" stroke="#68727f" stroke-width="1.5"/>
+    <circle cx="760" cy="250" r="22" fill="#1d2228" stroke="#68727f" stroke-width="2.5" id="pumpring"/>
+    <g transform="translate(760 250)"><g id="imp" class="fan"><circle r="17" fill="transparent"/><circle r="17" fill="none" class="impring"/></g></g>
+    <path d="M753 240 L771 250 L753 260 Z" id="pumptri"/>
+  </g>
+  <text id="t_flow" class="sub clickable" data-e="flow" x="760" y="206" text-anchor="middle"></text>
+
+  <g id="valve">
+    <path id="v_top" d="M838 236 H862 L850 250 Z"/>
+    <path id="v_bot" d="M838 264 H862 L850 250 Z"/>
+    <path id="v_in" d="M836 239 V261 L850 250 Z"/>
+    <path d="M850 250 H872" stroke="#68727f" stroke-width="2"/>
+    <rect x="872" y="240" width="20" height="20" rx="4" fill="#1d2228" stroke="#68727f" stroke-width="2"/>
+    <circle id="v_led" cx="882" cy="250" r="4"/>
+  </g>
+
+  <!-- ===== Ballon ECS ===== -->
+  <g id="tank" class="clickable" data-e="water_heater">
+    <path d="M1055 70 V48" stroke="#5d6775" stroke-width="5"/>
+    <rect x="1043" y="12" width="24" height="38" rx="12" fill="#3f8cff" stroke="#8fb8ff" stroke-width="1.5" id="vessel"/>
+    <path d="M1120 140 H1180" class="dhwpipe hotp"/><path d="M1168 133 L1178 140 L1168 147" class="dhwarrow hotp"/>
+    <path d="M1180 380 H1120" class="dhwpipe coldp"/><path d="M1132 373 L1122 380 L1132 387" class="dhwarrow coldp"/>
+    <rect x="990" y="70" width="130" height="350" rx="65" fill="#20252c" stroke="#76808d" stroke-width="4" id="tankshell"/>
+    <rect x="998" y="78" width="114" height="334" rx="57" fill="url(#gTank)" id="tankfill"/>
+    <g clip-path="url(#cTank)" id="bubbles">${bubbles}</g>
+    ${pipe("c_tank", tankCoil, "coil tankcoil")}
+    <rect x="998" y="78" width="114" height="334" rx="57" fill="url(#gGloss)" pointer-events="none"/>
+    <rect x="1012" y="420" width="16" height="12" rx="2" fill="#3a414b"/><rect x="1082" y="420" width="16" height="12" rx="2" fill="#3a414b"/>
+    <circle cx="1120" cy="258" r="5" fill="#e6e9ee"/><path d="M1125 258 H1142" stroke="#9aa3ad" stroke-width="1.5"/>
+  </g>
+  <text id="t_press" class="sub clickable" data-e="pressure" x="1076" y="37" text-anchor="start"></text>
+  <text id="t_dhw" class="big clickable" data-e="dhw_temp" x="1190" y="264" text-anchor="middle">—</text>
+  <text id="t_dhwt" class="sub clickable" data-e="dhw_target" x="1190" y="288" text-anchor="middle"></text>
+  <text id="t_dhwm" class="sub clickable" data-e="dhw_mode" x="1055" y="454" text-anchor="middle"></text>
+
+  <!-- ===== Plancher chauffant ===== -->
+  <g id="floor" class="clickable" data-e="climate">
+    <g id="waves">${waves}</g>
+    <g id="cflakes">${flakesFloor}</g>
+    <rect x="985" y="522" width="165" height="96" rx="14" fill="#1b1f25" stroke="#5d6775" stroke-width="2" id="floorbox"/>
+    ${pipe("c_floor", floorCoil, "coil floorcoil")}
+  </g>
+  <text id="t_sup" class="sub clickable" data-e="supply_temp" x="918" y="530" text-anchor="middle"></text>
+  <text id="t_ret" class="sub clickable" data-e="return_temp" x="918" y="626" text-anchor="middle"></text>
+
+  <g id="room" class="clickable" data-e="climate">
+    <path class="house" d="M872 400 l10 -9 l10 9 v10 h-20z"/>
+    <text id="t_room" class="lbl" x="898" y="408">—</text>
+    <text id="t_roomt" class="sub" x="872" y="432"></text>
+    <text id="t_prog" class="sub" x="872" y="454"></text>
+  </g>
+</svg>`;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Styles                                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+const VC_CSS = `
+:host{display:block}
+ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120% 90% at 30% 0%,#1f232a 0%,#15181c 60%,#121417 100%));
+  color:#e6e9ee;border-radius:var(--ha-card-border-radius,16px);border:1px solid rgba(255,255,255,.06);
+  font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,system-ui,sans-serif))}
+.hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 4px;flex-wrap:wrap}
+.name{font-size:17px;font-weight:600;letter-spacing:.2px}
+.subt{font-size:12.5px;color:#9aa3ad;margin-top:2px}
+.chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;font-size:13px;font-weight:600;
+  background:color-mix(in srgb,var(--mc,#7d8794) 16%,transparent);color:var(--mc,#7d8794);border:1px solid color-mix(in srgb,var(--mc) 35%,transparent);transition:all .5s}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--mc);box-shadow:0 0 0 0 var(--mc)}
+.pill.live .dot{animation:ping 1.8s ease-out infinite}
+@keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mc) 70%,transparent)}100%{box-shadow:0 0 0 9px transparent}}
+.badge{font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.06);color:#c9d1da;border:1px solid rgba(255,255,255,.08);display:none}
+.badge.show{display:inline-block}
+.badge.warn{color:#ffcf70;border-color:rgba(255,207,112,.3);background:rgba(255,207,112,.08)}
+.badge.ice{color:#bfe3ff;border-color:rgba(191,227,255,.3);background:rgba(191,227,255,.08)}
+.badge.hot{color:#ff9f80;border-color:rgba(255,120,90,.3);background:rgba(255,120,90,.08)}
+.wrap{padding:0 6px}
+svg{width:100%;height:auto;display:block}
+.lbl{fill:#e6e9ee;font-size:19px;font-weight:500}
+.big{fill:#fff;font-size:23px;font-weight:600}
+.sub{fill:#9aa3ad;font-size:14.5px}
+.narrow .lbl{font-size:calc(10.5px * var(--k,2))}.narrow .big{font-size:calc(12px * var(--k,2))}.narrow .sub{font-size:calc(9.5px * var(--k,2))}
+.narrow text{stroke-width:calc(1.6px * var(--k,2))}
+.narrow #t_prim,.narrow #t_sec,.narrow #t_dt,.narrow #t_cin,.narrow #t_cout,.narrow #t_cp,.narrow #t_liq,.narrow #t_phase,.narrow #t_fan,
+.narrow #t_dhwt,.narrow #t_dhwm,.narrow #t_press,.narrow #t_roomt,.narrow #t_prog,.narrow #room .house{visibility:hidden}
+.narrow #t_room{font-size:calc(9.5px * var(--k,2))}
+.narrow #room{transform:translate(-26px,34px)}
+.narrow #t_dhw{transform:translateX(-4px)}
+.narrow #t_out{transform:translate(22px,-36px)}.narrow .thermo,.narrow .thermo-bulb{visibility:hidden}
+.narrow .tiles{grid-template-columns:repeat(3,1fr);padding:4px 10px 12px}.narrow .tv{font-size:18px}.narrow .tile{padding:8px 10px}
+.vnarrow .tiles{grid-template-columns:repeat(2,1fr)}
+text{paint-order:stroke;stroke:#16191d;stroke-width:4px;stroke-linejoin:round;font-variant-numeric:tabular-nums}
+.clickable{cursor:pointer}
+.clickable:hover{filter:brightness(1.18)}
+
+/* tuyaux */
+.pipe path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pipe .pb{stroke:#0f1215;stroke-width:13}
+.pipe .pg{stroke:var(--c,transparent);stroke-width:15;opacity:0;transition:opacity .6s,stroke .6s}
+.pipe .pc{stroke:#4a525d;stroke-width:7;transition:stroke .6s}
+.pipe .pf{stroke:rgba(255,255,255,.9);stroke-width:3;stroke-dasharray:2 18;opacity:0}
+.pipe.on .pc{stroke:var(--c)}
+.pipe.on .pg{opacity:.22}
+.pipe.on .pf{opacity:1;animation:flow var(--spd,1.3s) linear infinite}
+.pipe.rev .pf{animation-direction:reverse}
+.coil .pb{stroke-width:8}.coil .pg{stroke-width:10}.coil .pc{stroke-width:4;stroke:var(--ci,#4a525d)}.coil .pf{stroke-width:2;stroke-dasharray:1.5 11}
+.coil.on .pf{animation-name:flowc}
+@keyframes flow{to{stroke-dashoffset:-20}}
+@keyframes flowc{to{stroke-dashoffset:-12.5}}
+#c_evap{--ci:#3f7fd6}#c_cond{--ci:#d6603b}#c_tank{--ci:#5b6470}#c_floor{--ci:#5b6470}
+#c_tank .pb{stroke:#2b2f36}
+
+/* échangeurs */
+.hx .hxr{transition:stroke .6s,filter .6s}
+.hx.on .hxr{filter:drop-shadow(0 0 6px var(--hc))}
+
+/* unité ext */
+.thermo{fill:none;stroke:#9aa3ad;stroke-width:1.8}.thermo-bulb{fill:var(--oc,#64b5f6)}
+.arr path{fill:none;stroke:var(--ac,#64b5f6);stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+.arr{opacity:.35}
+#arrows.on .arr{animation:air 1.4s ease-in-out infinite;opacity:1}
+#arrows.out{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
+@keyframes air{0%{transform:translateX(-8px);opacity:0}35%{opacity:1}100%{transform:translateX(10px);opacity:0}}
+.fan{transform-box:fill-box;transform-origin:center}
+#fan path{fill:#59636f;transition:fill .6s}
+#fan .hub{fill:#7b8693;transition:fill .6s}
+#fan.on{animation:spin var(--fspd,1.4s) linear infinite}
+#fan.on path{fill:var(--fc,#6fbf73)}
+#fan.on .hub{fill:#e8f5e9}
+#fanring{stroke:var(--fc,transparent);opacity:0;transition:opacity .6s}
+#unit.on #fanring{opacity:.55}
+@keyframes spin{to{transform:rotate(360deg)}}
+.grille line{stroke:#5d6775;stroke-width:2}
+#frost,#iceg{opacity:0;transition:opacity .8s}
+#unit.defrost #frost{opacity:.18}
+#unit.defrost #iceg{opacity:1}
+.ice{fill:none;stroke:#e8f6ff;stroke-width:2;stroke-linecap:round}
+#unit.defrost .ice{animation:twinkle 2.4s ease-in-out infinite}
+@keyframes twinkle{0%,100%{opacity:.35}50%{opacity:1}}
+
+/* compresseur */
+#compglow{fill:var(--cc,transparent);opacity:0;transform-box:fill-box;transform-origin:center}
+#comp.on #compglow{animation:pulse 1.6s ease-in-out infinite}
+#comp.on #compring{stroke:var(--cc)}
+#comp.on #compbody{animation:vib .18s linear infinite}
+@keyframes pulse{0%,100%{opacity:.12;transform:scale(.92)}50%{opacity:.38;transform:scale(1.12)}}
+@keyframes vib{0%,100%{transform:translate(0,0)}25%{transform:translate(.7px,-.5px)}75%{transform:translate(-.7px,.5px)}}
+#expv.on #expbox{stroke:var(--xc,#ffad42)}
+
+/* pompe & vanne */
+#pumptri{fill:#9aa5b1;transition:fill .6s}
+#pump.on #pumptri{fill:#fff}
+#pump.on #pumpring{stroke:var(--wc)}
+.impring{stroke:var(--wc,#68727f);stroke-width:2.5;stroke-dasharray:6 7;opacity:0}
+#pump.on .impring{opacity:.9}
+#imp.on{animation:spin var(--pspd,1s) linear infinite}
+#valve path[id]{fill:#3b434e;stroke:#68727f;stroke-width:1.5;transition:fill .5s,stroke .5s}
+#valve.top #v_top,#valve.top #v_in,#valve.bot #v_bot,#valve.bot #v_in{fill:var(--wc);stroke:var(--wc)}
+#v_led{fill:#4a525d}#valve.top #v_led,#valve.bot #v_led{fill:var(--wc)}
+
+/* ballon */
+#tankshell{transition:stroke .6s,filter .6s}
+#tank.charging #tankshell{stroke:#ff8a65;filter:drop-shadow(0 0 10px rgba(255,90,60,.55))}
+#tankfill{opacity:.92}
+.bub{fill:#fff;opacity:0}
+#tank.charging.live .bub{animation:bub 2.8s ease-in infinite}
+@keyframes bub{0%{transform:translateY(0);opacity:0}15%{opacity:.7}100%{transform:translateY(-215px);opacity:0}}
+.dhwpipe{fill:none;stroke-width:6;stroke-linecap:round}.dhwarrow{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.hotp{stroke:#ff5b4a}.coldp{stroke:#4a8dff}
+#vessel{transition:fill .5s}
+
+/* plancher */
+.house{fill:none;stroke:#9aa3ad;stroke-width:1.8;stroke-linejoin:round}
+#floorbox{transition:stroke .6s,filter .6s}
+#floor.on #floorbox{stroke:var(--flc);filter:drop-shadow(0 0 8px color-mix(in srgb,var(--flc) 55%,transparent))}
+.wave{fill:none;stroke:var(--wvc,#ff8a3d);stroke-width:3;stroke-linecap:round;opacity:0}
+#floor.heat .wave{animation:rise 2.4s ease-out infinite}
+#floor.cool .wave{animation:sink 2.4s ease-in infinite}
+@keyframes rise{0%{transform:translateY(0);opacity:0}25%{opacity:.85}100%{transform:translateY(-44px);opacity:0}}
+@keyframes sink{0%{transform:translateY(-34px);opacity:0}70%{opacity:.85}100%{transform:translateY(0);opacity:0}}
+.cf{fill:none;stroke:#bfefff;stroke-width:1.8;stroke-linecap:round;opacity:0}
+#floor.cool .cf{animation:fall 3s linear infinite}
+@keyframes fall{0%{transform:translateY(-6px);opacity:0}30%{opacity:.9}100%{transform:translateY(26px);opacity:0}}
+
+/* tuiles */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;padding:4px 14px 14px}
+.tile{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:10px 12px;cursor:pointer;transition:background .2s;min-width:0}
+.tile:hover{background:rgba(255,255,255,.07)}
+.tl{font-size:11.5px;color:#9aa3ad;text-transform:uppercase;letter-spacing:.6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv{font-size:21px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tv small{font-size:12.5px;font-weight:500;color:#9aa3ad;margin-left:2px}
+.ts{font-size:11.5px;color:#7f8994;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cop-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.08);margin-top:6px;overflow:hidden}
+.cop-bar i{display:block;height:100%;width:0;border-radius:2px;background:linear-gradient(90deg,#ff6b3d,#ffd54f,#6fdc8c);transition:width .8s}
+@media (prefers-reduced-motion: reduce){*{animation-duration:0s!important;animation-iteration-count:1!important}}
+`;
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Carte                                                                                      */
+/* ------------------------------------------------------------------------------------------ */
+class VitocalCard extends HTMLElement {
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = Object.assign(
+      { title: "Pompe à chaleur", dhw_threshold: 40, max_power: 4500, show_header: true, show_stats: true, entities: {} },
+      config || {}
+    );
+    this._map = null;
+    this._dhwLatch = false;
+    if (this.shadowRoot) this._applyLayout();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (!this.shadowRoot) this._build();
+    if (first || hass.entities !== this._entsRef) { this._map = null; this._entsRef = hass.entities; }
+    this._update();
+  }
+
+  getCardSize() { return 9; }
+  getGridOptions() { return { columns: 12, min_columns: 6 }; }
+
+  /* ---------- construction ---------- */
+  _build() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <style>${VC_CSS}</style>
+      <ha-card>
+        <div class="hdr" id="hdr">
+          <div><div class="name" id="h_name"></div><div class="subt" id="h_sub"></div></div>
+          <div class="chips">
+            <span class="badge ice" id="b_frost">Hors-gel</span>
+            <span class="badge warn" id="b_cond">Anti-condensation</span>
+            <span class="badge hot" id="b_otc">Charge unique ECS</span>
+            <span class="pill" id="h_mode"><span class="dot"></span><span id="h_mode_t">—</span></span>
+          </div>
+        </div>
+        <div class="wrap">${buildSVG()}</div>
+        <div class="tiles" id="tiles">
+          <div class="tile" data-e="power"><div class="tl">Électrique</div><div class="tv" id="k_pow">—</div><div class="ts" id="k_pow_s">Onduleur</div></div>
+          <div class="tile" data-e="thermal_power"><div class="tl">Thermique</div><div class="tv" id="k_th">—</div><div class="ts" id="k_th_s"></div></div>
+          <div class="tile" data-e="cop"><div class="tl">COP instantané</div><div class="tv" id="k_cop">—</div><div class="cop-bar"><i id="k_cop_b"></i></div></div>
+          <div class="tile" data-e="spf_total"><div class="tl">SCOP</div><div class="tv" id="k_spf">—</div><div class="ts" id="k_spf_s"></div></div>
+          <div class="tile" data-e="energy_today"><div class="tl">Aujourd'hui</div><div class="tv" id="k_en">—</div><div class="ts" id="k_en_s"></div></div>
+          <div class="tile" data-e="compressor_hours"><div class="tl">Compresseur</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
+        </div>
+      </ha-card>`;
+    root.addEventListener("click", (ev) => {
+      const el = ev.composedPath().find((n) => n.dataset && n.dataset.e);
+      if (!el) return;
+      const id = this._eid(el.dataset.e);
+      if (!id) return;
+      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
+    });
+    this._applyLayout();
+    const card = root.querySelector("ha-card");
+    if (window.ResizeObserver) {
+      this._ro = new ResizeObserver((ent) => {
+        const w = ent[0].contentRect.width;
+        const narrow = w > 0 && w < 640;
+        card.classList.toggle("narrow", narrow);
+        card.classList.toggle("vnarrow", w > 0 && w < 360);
+        card.style.setProperty("--k", (1240 / Math.max(w - 12, 200)).toFixed(3));
+        if (narrow !== this._narrow) { this._narrow = narrow; this._update(); }
+      });
+      this._ro.observe(card);
+    }
+  }
+
+  _applyLayout() {
+    const r = this.shadowRoot;
+    r.getElementById("hdr").style.display = this._config.show_header === false ? "none" : "";
+    r.getElementById("tiles").style.display = this._config.show_stats === false ? "none" : "";
+    r.getElementById("h_name").textContent = this._config.title || "";
+  }
+
+  /* ---------- résolution des entités ---------- */
+  _resolveAll() {
+    const hass = this._hass, cfg = this._config.entities || {}, map = {};
+    let disc = {};
+    if (hass.entities) {
+      const devFilter = this._config.device_id;
+      for (const [eid, e] of Object.entries(hass.entities)) {
+        if (e.platform !== "vicare") continue;
+        if (devFilter && e.device_id !== devFilter) continue;
+        const dom = eid.split(".")[0];
+        if (dom === "climate" || dom === "water_heater") { (disc[dom] = disc[dom] || []).push(eid); continue; }
+        if (e.translation_key) (disc[dom + ":" + e.translation_key] = disc[dom + ":" + e.translation_key] || []).push(eid);
+      }
+    }
+    const exists = (id) => id && hass.states[id] !== undefined;
+    const keys = new Set([...Object.keys(VC_DEFAULTS), ...Object.keys(cfg)]);
+    for (const k of keys) {
+      if (k in cfg) { map[k] = cfg[k] || null; continue; }           // surcharge explicite (null/false = masqué)
+      if (exists(VC_DEFAULTS[k])) { map[k] = VC_DEFAULTS[k]; continue; }
+      const d = VC_DISCOVERY[k];
+      if (d) {
+        let found = null;
+        if (!d[1]) found = (disc[d[0]] || []).find(exists);
+        else for (const tk of d[1]) { found = (disc[d[0] + ":" + tk] || []).find(exists); if (found) break; }
+        map[k] = found || null;
+      } else map[k] = null;
+    }
+    this._map = map;
+  }
+  _eid(k) { if (!this._map) this._resolveAll(); return this._map[k] || null; }
+  _st(k) { const id = this._eid(k); return id ? this._hass.states[id] : undefined; }
+  _s(k) { const s = this._st(k); return s && s.state !== "unavailable" && s.state !== "unknown" ? s.state : null; }
+  _n(k) { const v = parseFloat(this._s(k)); return isNaN(v) ? null : v; }
+  _on(k) { return this._s(k) === "on"; }
+  _unit(k) { const s = this._st(k); return (s && s.attributes.unit_of_measurement) || ""; }
+
+  _f(v, d = 1) {
+    if (v == null || isNaN(v)) return null;
+    const lang = (this._hass.locale && this._hass.locale.language) || this._hass.language || "fr";
+    const key = lang + d;
+    this._fmts = this._fmts || {};
+    if (!this._fmts[key]) this._fmts[key] = new Intl.NumberFormat(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+    return this._fmts[key].format(v);
+  }
+  _deg() { return this._narrow ? "°" : " °C"; }
+  _T(k, d = 1) { const v = this._n(k); return v == null ? null : `${this._f(v, d)}${this._deg()}`; }
+
+  /* ---------- helpers DOM ---------- */
+  _$(id) { return this.shadowRoot.getElementById(id); }
+  _txt(id, t) { const el = this._$(id); if (!el) return; if (t == null || t === "") { el.style.display = "none"; } else { el.style.display = ""; if (el.textContent !== t) el.textContent = t; } }
+  _html(id, h) { const el = this._$(id); if (el && el.innerHTML !== h) el.innerHTML = h; }
+  _cls(id, cls, on) { const el = this._$(id); if (el) el.classList.toggle(cls, !!on); }
+  _var(id, name, val) { const el = this._$(id); if (el) el.style.setProperty(name, val); }
+  _pipe(id, on, color, rev = false, spd) {
+    const el = this._$(id); if (!el) return;
+    el.classList.toggle("on", !!on); el.classList.toggle("rev", !!rev);
+    if (color) el.style.setProperty("--c", color);
+    if (spd) el.style.setProperty("--spd", spd);
+  }
+
+  /* ---------- mise à jour ---------- */
+  _update() {
+    if (!this._hass || !this.shadowRoot) return;
+    if (!this._map) this._resolveAll();
+    const cfg = this._config;
+
+    const phase = (this._s("compressor_phase") || "").toLowerCase();
+    let power = this._n("power");
+    const climate = this._st("climate");
+    const ca = (climate && climate.attributes) || {};
+    const hvacAction = ca.hvac_action, vMode = ca.active_vicare_mode, prog = ca.active_vicare_program;
+    const flow = this._n("flow");
+    const sup = this._n("supply_temp"), ret = this._n("return_temp");
+    const mod = this._n("compressor_modulation");
+
+    const defrostActive = phase === "defrost";
+    const defrostPassive = phase === "passive_defrost";
+    const defrostPrep = phase === "preparing_defrost";
+    const defrost = defrostActive || defrostPassive || defrostPrep;
+
+    const idlePhases = ["off", "ready", "pause", "passive_defrost", "preparing", "preparing_defrost"];
+    const compOn = this._on("compressor") || ["heating", "cooling", "defrost"].includes(phase) ||
+      (power != null && power > 150 && !idlePhases.includes(phase));
+
+    const cooling = !defrost && (phase === "cooling" || hvacAction === "cooling" ||
+      (compOn && phase !== "heating" && (vMode === "cooling" || (climate && climate.state === "cool"))));
+
+    const pumpOn = this._on("circulation_pump") || (flow != null && flow > 0.02) || this._on("dhw_charging") ||
+      compOn || phase === "preparing" || defrostActive;
+
+    // --- détection production ECS (ViCare n'expose pas la vanne 3 voies) ---
+    let dhw = false;
+    if (this._eid("dhw_active") && this._st("dhw_active")) dhw = this._on("dhw_active");
+    else if (this._eid("dhw_charging") && this._st("dhw_charging")) dhw = this._on("dhw_charging");
+    else {
+      const thr = Number(cfg.dhw_threshold) || 40;
+      if (sup != null) this._dhwLatch = this._dhwLatch ? sup >= thr - 3 : sup >= thr;
+      dhw = (this._on("one_time_charge") && (compOn || pumpOn)) || this._dhwLatch;
+    }
+    dhw = dhw && !cooling && !defrost && (compOn || pumpOn);
+
+    const climateOff = climate && climate.state === "off";
+    let mode;
+    if (defrost) mode = "defrost";
+    else if (compOn) mode = cooling ? "cooling" : dhw ? "dhw" : "heating";
+    else if (pumpOn) mode = dhw ? "dhw" : "circulation";
+    else mode = climateOff && this._s("water_heater") === "off" ? "off" : "standby";
+
+    // --- couleurs eau ---
+    const target = dhw ? "tank" : "floor";
+    let wSup, wRet;
+    if (defrost) { wSup = C.defSup; wRet = C.defRet; }
+    else if (!compOn) { wSup = C.neuSup; wRet = C.neuRet; }
+    else if (cooling) { wSup = C.coolSup; wRet = C.coolRet; }
+    else if (dhw) { wSup = C.tankSup; wRet = C.tankRet; }
+    else { wSup = C.floorSup; wRet = C.floorRet; }
+
+    const wSpd = flow != null && flow > 0 ? `${clamp(2.4 - flow * 0.9, 0.55, 2.4).toFixed(2)}s` : compOn ? "1.2s" : "2s";
+
+    // --- en-tête ---
+    const m = VC_MODES[mode];
+    const pill = this._$("h_mode");
+    pill.style.setProperty("--mc", m.color);
+    pill.classList.toggle("live", mode !== "standby" && mode !== "off");
+    let modeLabel = m.label;
+    if (mode === "defrost") modeLabel = VC_PHASES[phase] || m.label;
+    if (mode === "circulation" && phase === "preparing") modeLabel = "Préparation";
+    if (mode === "dhw" && !compOn) modeLabel = "ECS · circulation";
+    this._txt("h_mode_t", modeLabel);
+    const progTxt = prog ? (VC_PROGRAMS[prog] || prog) : null;
+    const tgt = ca.temperature;
+    const subParts = [];
+    if (vMode) subParts.push({ heating: "Mode chauffage", cooling: "Mode froid", heatingCooling: "Chauffage + froid", standby: "Veille" }[vMode] || vMode);
+    if (progTxt) subParts.push(progTxt);
+    this._txt("h_sub", subParts.join(" · "));
+    this._cls("b_frost", "show", this._on("frost_protection"));
+    this._cls("b_cond", "show", this._on("condensation_protection") && (cooling || vMode === "cooling" || vMode === "heatingCooling"));
+    this._cls("b_otc", "show", this._on("one_time_charge"));
+
+    // --- extérieur & ventilateur ---
+    const tOut = this._n("outside_temp");
+    this._txt("t_out", this._T("outside_temp"));
+    this._var("air", "--oc", tOut != null && tOut < 3 ? "#9fd4ff" : tOut != null && tOut > 25 ? "#ff8a3d" : "#64b5f6");
+    const fanOn = (compOn && !defrostActive) || defrostPassive;
+    const airCol = defrostPassive ? C.airNeutral : cooling ? C.airWarm : C.airCold;
+    const arrows = this._$("arrows");
+    arrows.classList.toggle("on", fanOn);
+    arrows.classList.toggle("out", cooling);
+    arrows.style.setProperty("--ac", fanOn ? airCol : "#4f5b68");
+    let ratio = mod != null ? mod / 100 : power != null ? power / (Number(cfg.max_power) || 4500) : 0.5;
+    ratio = clamp(ratio, 0.05, 1);
+    const fan = this._$("fan");
+    fan.classList.toggle("on", fanOn);
+    fan.style.setProperty("--fspd", `${defrostPassive ? 1.8 : (2.4 - 1.9 * ratio).toFixed(2)}s`);
+    const fanCol = defrostPassive ? "#bfe3ff" : cooling ? "#ff9f6b" : "#6fdc8c";
+    const unit = this._$("unit");
+    unit.style.setProperty("--fc", fanCol);
+    unit.classList.toggle("on", fanOn);
+    unit.classList.toggle("defrost", defrost);
+    if (power == null) { const cp = this._n("compressor_power"); if (cp != null) power = cp * 1000; }
+    this._txt("t_power", power != null ? `${this._f(power, 0)}${this._narrow ? "" : " "}W` : null);
+    this._txt("t_fan", mod != null ? `Modulation ${this._f(mod, 0)} %` : fanOn ? "Ventilateur actif" : "Ventilateur arrêté");
+
+    // --- circuit primaire ---
+    this._pipe("a_in", fanOn, airCol, false, `${(1.9 - 1.2 * ratio).toFixed(2)}s`);
+    this._pipe("a_out", fanOn, airCol, false, `${(1.9 - 1.2 * ratio).toFixed(2)}s`);
+    this._txt("t_prim", this._T("primary_supply"));
+
+    // --- circuit frigorifique ---
+    const rev = cooling || defrostActive;
+    const rOn = compOn;
+    const rSpd = `${(1.5 - 0.9 * ratio).toFixed(2)}s`;
+    this._pipe("r_suc", rOn, rev ? C.hot : C.suction, rev, rSpd);
+    this._pipe("r_hot", rOn, rev ? C.suction : C.hot, rev, rSpd);
+    this._pipe("r_liq", rOn, rev ? C.exp : C.liquid, rev, rSpd);
+    this._pipe("r_exp", rOn, rev ? C.liquid : C.exp, rev, rSpd);
+    const evapCol = rev ? C.hot : C.exp, condCol = rev ? C.exp : C.hot;
+    this._pipe("c_evap", rOn, evapCol, !rev, rSpd);
+    this._pipe("c_cond", rOn, condCol, rev, rSpd);
+    this._var("c_evap", "--ci", rev && rOn ? "#d6603b" : "#3f7fd6");
+    this._var("c_cond", "--ci", rev && rOn ? "#3f7fd6" : "#d6603b");
+    const evap = this._$("evap"), cond = this._$("cond");
+    evap.classList.toggle("on", rOn); cond.classList.toggle("on", rOn);
+    evap.style.setProperty("--hc", evapCol); cond.style.setProperty("--hc", condCol);
+    evap.querySelector(".hxr").setAttribute("stroke", rOn ? evapCol : "#3f7fd6");
+    cond.querySelector(".hxr").setAttribute("stroke", rOn ? condCol : "#d6603b");
+
+    const comp = this._$("comp");
+    comp.classList.toggle("on", compOn);
+    comp.style.setProperty("--cc", cooling ? C.coolSup : defrost ? "#cfe8ff" : dhw ? C.tankSup : "#6fdc8c");
+    this._cls("expv", "on", compOn);
+    this._var("expv", "--xc", rev ? C.hot : C.liquid);
+
+    this._txt("t_cin", this._T("compressor_inlet_temp"));
+    this._txt("t_cout", this._T("compressor_outlet_temp"));
+    const cp = this._n("compressor_outlet_pressure");
+    this._txt("t_cp", cp != null ? `${this._f(cp, 2)} bar` : null);
+    this._txt("t_mod", mod != null ? `${this._f(mod, 0)} %` : compOn && power != null ? `≈${this._f(clamp(ratio * 100, 0, 100), 0)} %` : null);
+    this._txt("t_phase", phase ? (VC_PHASES[phase] || phase) : null);
+    this._txt("t_liq", this._T("liquid_temp"));
+
+    // --- circuit eau ---
+    const wOn = pumpOn;
+    const toTank = target === "tank";
+    this._pipe("w_out", wOn, wSup, false, wSpd);
+    this._pipe("w_pv", wOn, wSup, false, wSpd);
+    this._pipe("w_tsup", wOn && toTank, wSup, false, wSpd);
+    this._pipe("w_fsup", wOn && !toTank, wSup, false, wSpd);
+    this._pipe("w_tret", wOn && toTank, wRet, false, wSpd);
+    this._pipe("w_fret", wOn && !toTank, wRet, false, wSpd);
+    this._pipe("w_ret", wOn, wRet, false, wSpd);
+    this._pipe("c_tank", wOn && toTank, wSup, false, wSpd);
+    this._pipe("c_floor", wOn && !toTank, wSup, false, wSpd);
+    this._var("c_floor", "--ci", "#5b6470");
+
+    const pump = this._$("pump");
+    pump.classList.toggle("on", wOn);
+    pump.style.setProperty("--wc", wSup);
+    const rot = this._n("pump_rotation");
+    const imp = this._$("imp");
+    imp.classList.toggle("on", wOn);
+    imp.style.setProperty("--pspd", rot != null ? `${clamp(2.2 - rot / 55, 0.35, 2.2).toFixed(2)}s` : flow ? `${clamp(1.6 - flow * 0.6, 0.4, 1.6).toFixed(2)}s` : "1s");
+    const fu = this._unit("flow") || "m³/h";
+    const flowTxt = flow != null ? `${this._f(flow, flow < 10 ? 2 : 0)} ${fu}` : null;
+    this._txt("t_flow", rot != null && flowTxt ? `${flowTxt} · ${this._f(rot, 0)} %` : flowTxt);
+
+    const valve = this._$("valve");
+    valve.classList.toggle("top", wOn && toTank);
+    valve.classList.toggle("bot", wOn && !toTank);
+    valve.style.setProperty("--wc", wSup);
+
+    this._txt("t_sec", this._T("secondary_supply"));
+    this._txt("t_dt", sup != null && ret != null && wOn ? `ΔT ${this._f(Math.abs(sup - ret), 1)} K` : null);
+
+    // --- ballon ---
+    const tDhw = this._n("dhw_temp");
+    const tTgt = this._n("dhw_target") ?? (this._st("water_heater") ? parseFloat(this._st("water_heater").attributes.temperature) : null);
+    this._txt("t_dhw", tDhw != null ? `${this._f(tDhw, 1)}${this._deg()}` : "—");
+    this._txt("t_dhwt", tTgt != null && !isNaN(tTgt) ? `cible ${this._f(tTgt, 0)} °C` : null);
+    const dm = this._s("dhw_mode");
+    this._txt("t_dhwm", dm ? `ECS · ${VC_DHW_MODES[dm] || dm}` : null);
+    const hot = tempColor(tDhw);
+    const frac = tDhw != null ? clamp((tDhw - 25) / ((tTgt || 55) - 25), 0, 1) : 0.5;
+    this._$("ts1").setAttribute("stop-color", hot);
+    this._$("ts2").setAttribute("stop-color", hot);
+    this._$("ts2").setAttribute("offset", (0.12 + 0.42 * frac).toFixed(2));
+    this._$("ts3").setAttribute("offset", (0.42 + 0.4 * frac).toFixed(2));
+    this._$("ts3").setAttribute("stop-color", lerpColor("#9a5cff", hot, 0.25));
+    const tank = this._$("tank");
+    tank.classList.toggle("charging", wOn && toTank);
+    tank.classList.toggle("live", compOn);
+    const pr = this._n("pressure");
+    this._txt("t_press", pr != null ? `${this._f(pr, 1)} bar` : null);
+    this._$("vessel").setAttribute("fill", pr != null && (pr < 0.8 || pr > 2.5) ? "#ff9f43" : "#3f8cff");
+
+    // --- plancher ---
+    const floor = this._$("floor");
+    const fOn = wOn && !toTank;
+    floor.classList.toggle("on", fOn);
+    floor.classList.toggle("heat", fOn && compOn && !cooling && !defrost);
+    floor.classList.toggle("cool", fOn && compOn && cooling);
+    floor.style.setProperty("--flc", wSup);
+    floor.style.setProperty("--wvc", cooling ? "#7fe3ff" : "#ff9a4d");
+    this._txt("t_sup", sup != null ? `${this._f(sup, 1)}${this._deg()}` : null);
+    this._txt("t_ret", ret != null ? `${this._f(ret, 1)}${this._deg()}` : null);
+
+    const room = this._n("room_temp") ?? (ca.current_temperature != null ? Number(ca.current_temperature) : null);
+    this._txt("t_room", room != null ? `${this._f(room, 1)}${this._deg()}` : "—");
+    this._txt("t_roomt", tgt != null ? `Consigne ${this._f(Number(tgt), tgt % 1 ? 1 : 0)} °C` : null);
+    this._txt("t_prog", progTxt);
+
+    // --- tuiles ---
+    if (this._config.show_stats !== false) {
+      this._html("k_pow", power != null ? `${this._f(power, 0)}<small>W</small>` : "—");
+            this._txt("k_pow_s", compOn ? (VC_PHASES[phase] || "Compresseur actif") : "Compresseur arrêté");
+
+      let th = this._n("thermal_power"), thCalc = false;
+      if (th != null) { const u = this._unit("thermal_power"); if (u === "W") th = th / 1000; }
+      if ((th == null || th <= 0) && compOn && flow != null && flow > 0 && sup != null && ret != null) { th = flow * 1.163 * Math.abs(sup - ret); thCalc = true; }
+      this._html("k_th", th != null ? `${thCalc ? "≈" : ""}${this._f(th, 2)}<small>kW</small>` : "—");
+      this._txt("k_th_s", thCalc ? "débit × ΔT" : mode === "dhw" ? "vers ballon" : mode === "cooling" ? "froid plancher" : "vers plancher");
+
+      let cop = null;
+      if (power != null && power > 100 && th != null && th > 0) cop = clamp((th * 1000) / power, 0, 9.9);
+      else { const c = this._n("cop"); if (c != null && c > 0) cop = c; }
+      this._html("k_cop", cop != null ? this._f(cop, 1) : `—`);
+      this._$("k_cop_b").style.width = cop != null ? `${clamp(cop / 6, 0, 1) * 100}%` : "0%";
+
+      const spf = this._n("spf_total"), sh = this._n("spf_heating"), sd = this._n("spf_dhw");
+      this._html("k_spf", spf != null ? this._f(spf, 1) : "—");
+      this._txt("k_spf_s", [sh != null ? `Ch ${this._f(sh, 1)}` : null, sd != null ? `ECS ${this._f(sd, 1)}` : null].filter(Boolean).join(" · "));
+
+      const kwh = this._n("energy_today");
+      const eh = this._n("energy_heating_today"), ed = this._n("energy_dhw_today"), ec = this._n("energy_cooling_today");
+      this._html("k_en", kwh != null ? `${this._f(kwh, 1)}<small>kWh</small>` : "—");
+      this._txt("k_en_s", [eh != null ? `Ch ${this._f(eh, 1)}` : null, ed != null ? `ECS ${this._f(ed, 1)}` : null, ec ? `Froid ${this._f(ec, 1)}` : null].filter(Boolean).join(" · "));
+
+      const hrs = this._n("compressor_hours"), starts = this._n("compressor_starts");
+      this._html("k_comp", hrs != null ? `${this._f(hrs, 0)}<small>h</small>` : "—");
+      this._txt("k_comp_s", starts != null ? `${this._f(starts, 0)} dém.${hrs && starts ? ` · ${this._f(hrs / starts, 1)} h/dém.` : ""}` : "");
+    }
+  }
+}
+
+if (!customElements.get("vitocal-card")) customElements.define("vitocal-card", VitocalCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.find((c) => c.type === "vitocal-card")) {
+  window.customCards.push({
+    type: "vitocal-card",
+    name: "Vitocal — Pompe à chaleur animée",
+    description: "Schéma animé Viessmann Vitocal (ViCare) : chauffage plancher, ECS, rafraîchissement, dégivrage.",
+    preview: true,
+  });
+}
+console.info(`%c VITOCAL-CARD %c v${VC_VERSION} `, "background:#ff6b3d;color:#fff;font-weight:700;border-radius:4px 0 0 4px", "background:#22262c;color:#fff;border-radius:0 4px 4px 0");
