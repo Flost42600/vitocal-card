@@ -1,7 +1,7 @@
 # Vitocal Card
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-1.0.0-orange)
+![Version](https://img.shields.io/badge/version-1.1.0-orange)
 
 Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal** via l'intégration officielle **ViCare** de Home Assistant.
 
@@ -24,6 +24,8 @@ type: custom:vitocal-card
 title: Vitocal
 ```
 
+ou la version compacte : `type: custom:vitocal-mini-card`
+
 ## Installation manuelle
 
 1. Copier `vitocal-card.js` dans `/config/www/`.
@@ -39,6 +41,18 @@ title: Vitocal 16
 ```
 
 Dans une vue **Sections**, la carte prend toute la largeur. Sur téléphone, elle passe en mode compact (textes agrandis, étiquettes secondaires masquées).
+
+### Mini-carte
+
+![Mini-carte](images/mini.png)
+
+```yaml
+type: custom:vitocal-mini-card
+title: Vitocal 16
+navigation_path: /lovelace/pac   # optionnel : le clic sur le schéma ouvre cette vue
+```
+
+Petit schéma animé (ventilateur, flux vers le ballon ou le plancher, ondes de chaleur ou de froid, givre en dégivrage), le mode en cours et 5 valeurs : extérieur, départ, ballon, puissance électrique, COP (affiché quand le compresseur tourne). Elle accepte les mêmes options `entities:`, `dhw_threshold` et `max_power` que la grande carte. Dans une vue Sections, elle occupe une demi-largeur sur 2 rangées. Sur téléphone, elle passe en mode compact (textes agrandis, étiquettes secondaires masquées).
 
 ## Animations par mode
 

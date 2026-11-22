@@ -1,17 +1,17 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.0.0
+ * Version 1.1.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
  *   2. Paramètres > Tableaux de bord > ⋮ > Ressources > Ajouter : /local/vitocal-card.js  (Module JavaScript)
- *   3. Ajouter une carte :  type: custom:vitocal-card
+ *   3. Ajouter une carte :  type: custom:vitocal-card   (ou custom:vitocal-mini-card)
  *
  * Toutes les entités sont détectées automatiquement (plateforme "vicare"), et peuvent être
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.0.0";
+const VC_VERSION = "1.1.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -644,14 +644,12 @@ class VitocalCard extends HTMLElement {
     if (spd) el.style.setProperty("--spd", spd);
   }
 
-  /* ---------- mise à jour ---------- */
-  _update() {
-    if (!this._hass || !this.shadowRoot) return;
-    if (!this._map) this._resolveAll();
+  /* ---------- état calculé (partagé grande carte / mini) ---------- */
+  _computeState() {
     const cfg = this._config;
-
     const phase = (this._s("compressor_phase") || "").toLowerCase();
     let power = this._n("power");
+    if (power == null) { const cpw = this._n("compressor_power"); if (cpw != null) power = cpw * 1000; }
     const climate = this._st("climate");
     const ca = (climate && climate.attributes) || {};
     const hvacAction = ca.hvac_action, vMode = ca.active_vicare_mode, prog = ca.active_vicare_program;
@@ -702,6 +700,33 @@ class VitocalCard extends HTMLElement {
     else { wSup = C.floorSup; wRet = C.floorRet; }
 
     const wSpd = flow != null && flow > 0 ? `${clamp(2.4 - flow * 0.9, 0.55, 2.4).toFixed(2)}s` : compOn ? "1.2s" : "2s";
+
+    let modeLabel = VC_MODES[mode].label;
+    if (mode === "defrost") modeLabel = VC_PHASES[phase] || modeLabel;
+    if (mode === "circulation" && phase === "preparing") modeLabel = "Préparation";
+    if (mode === "dhw" && !compOn) modeLabel = "ECS · circulation";
+    let ratio = mod != null ? mod / 100 : power != null ? power / (Number(cfg.max_power) || 4500) : 0.5;
+    ratio = clamp(ratio, 0.05, 1);
+    const fanOn = (compOn && !defrostActive) || defrostPassive;
+    let th = this._n("thermal_power"), thCalc = false;
+    if (th != null && this._unit("thermal_power") === "W") th = th / 1000;
+    if ((th == null || th <= 0) && compOn && flow != null && flow > 0 && sup != null && ret != null) { th = flow * 1.163 * Math.abs(sup - ret); thCalc = true; }
+    let cop = null;
+    if (power != null && power > 100 && th != null && th > 0) cop = clamp((th * 1000) / power, 0, 9.9);
+    else { const c = this._n("cop"); if (c != null && c > 0) cop = c; }
+    return { phase, power, climate, ca, hvacAction, vMode, prog, flow, sup, ret, mod, defrostActive, defrostPassive, defrostPrep, defrost,
+      compOn, cooling, pumpOn, dhw, mode, modeLabel, target, wSup, wRet, wSpd, ratio, fanOn, th, thCalc, cop };
+  }
+
+  /* ---------- mise à jour ---------- */
+  _update() {
+    if (!this._hass || !this.shadowRoot) return;
+    if (!this._map) this._resolveAll();
+    const cfg = this._config;
+    const S = this._computeState();
+    const { phase, climate, ca, hvacAction, vMode, prog, flow, sup, ret, mod, defrostActive, defrostPassive, defrostPrep, defrost,
+      compOn, cooling, pumpOn, dhw, mode, target, wSup, wRet, wSpd } = S;
+    let power = S.power;
 
     // --- en-tête ---
     const m = VC_MODES[mode];
@@ -888,13 +913,198 @@ class VitocalCard extends HTMLElement {
   }
 }
 
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Mini carte                                                                                 */
+/* ------------------------------------------------------------------------------------------ */
+const VC_MINI_CSS = `
+.mwrap{container-type:inline-size}
+.mini{display:grid;grid-template-columns:minmax(110px,150px) 1fr;gap:6px 14px;align-items:center;padding:12px 14px 12px 10px}
+.mini svg{width:100%;height:auto;display:block}
+.mini .pipe .pb{stroke-width:7}.mini .pipe .pg{stroke-width:9}.mini .pipe .pc{stroke-width:3.6}
+.mini .pipe .pf{stroke-width:1.8;stroke-dasharray:1.5 9}.mini .pipe.on .pf{animation-name:flowm}
+@keyframes flowm{to{stroke-dashoffset:-10.5}}
+.mtop{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.mname{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini .pill{padding:4px 10px 4px 8px;font-size:12px}
+.mstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px 8px;margin-top:8px}
+.ms{cursor:pointer;min-width:0}
+.ms .l{font-size:10.5px;color:#9aa3ad;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap}
+.ms .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ms .v small{font-size:11px;color:#9aa3ad;font-weight:500;margin-left:1px}
+.ms.hide{display:none}
+#mfan path{fill:#59636f;transition:fill .6s}#mfan .hub{fill:#7b8693}
+#mfan.on{animation:spin var(--fspd,1.4s) linear infinite}#mfan.on path{fill:var(--fc,#6fdc8c)}#mfan.on .hub{fill:#fff}
+#munit .frost,#munit .ice{opacity:0;transition:opacity .6s}
+#munit.defrost .frost{opacity:.2}#munit.defrost .ice{opacity:1;animation:twinkle 2.4s ease-in-out infinite}
+.ice{fill:none;stroke:#e8f6ff;stroke-width:1.4;stroke-linecap:round}
+#mtank .shell{transition:stroke .6s,filter .6s}
+#mtank.charging .shell{stroke:#ff8a65;filter:drop-shadow(0 0 5px rgba(255,90,60,.6))}
+#mfloor .box{transition:stroke .6s,filter .6s}
+#mfloor.on .box{stroke:var(--flc);filter:drop-shadow(0 0 4px color-mix(in srgb,var(--flc) 60%,transparent))}
+#mfloor .wave{stroke-width:2}
+@keyframes risem{0%{transform:translateY(0);opacity:0}30%{opacity:.9}100%{transform:translateY(-14px);opacity:0}}
+@keyframes sinkm{0%{transform:translateY(-14px);opacity:0}70%{opacity:.9}100%{transform:translateY(0);opacity:0}}
+#mfloor.heat .wave{animation:risem 2.2s ease-out infinite}
+#mfloor.cool .wave{animation:sinkm 2.2s ease-in infinite}
+.mclick{cursor:pointer}
+@container (max-width:400px){.mini{grid-template-columns:92px 1fr;gap:4px 10px;padding:10px 12px 10px 8px}.mname{display:none}
+  .mtop{justify-content:flex-start}.ms .v{font-size:15px}.mstats{grid-template-columns:repeat(auto-fit,minmax(42px,1fr));gap:3px 6px}}
+@container (max-width:260px){.mini{grid-template-columns:1fr}.mini svg{max-width:160px;margin:0 auto}}
+`;
+
+function buildMiniSVG() {
+  let blades = "";
+  for (let i = 0; i < 5; i++) blades += `<path transform="rotate(${i * 72})" d="M0 -2.5 C4 -6 9 -16 3 -21 C-3 -23 -6 -13 -2.5 -4 Z"/>`;
+  let grille = "";
+  for (let y = 38; y <= 84; y += 5) grille += `<line x1="58" y1="${y}" x2="64" y2="${y}" stroke="#5d6775" stroke-width="1.2"/>`;
+  const ice = [[14, 36, .6], [50, 40, .5], [16, 86, .55], [48, 84, .6]].map(([x, y, sc]) => `<path class="ice" d="${flake(x, y, sc)}"/>`).join("");
+  const waves = [0, 1].map((i) => `<path class="wave" style="animation-delay:${i * 1.1}s" d="M150 76 q4 -3 8 0 t8 0 t8 0 t8 0 t8 0"/>`).join("");
+  const floorCoil = "M140 89 H183 a4 4 0 0 1 0 8 H151 a4 4 0 0 0 0 8 H183 a4 4 0 0 1 0 8 H140";
+  return `
+<svg viewBox="0 0 200 122" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="mgUnit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b5462"/><stop offset="1" stop-color="#2a3039"/></linearGradient>
+    <linearGradient id="mgTank" x1="0" y1="0" x2="0" y2="1">
+      <stop id="mts1" offset="0" stop-color="#ff5a3c"/><stop id="mts2" offset="0.45" stop-color="#ff7a45"/><stop offset="1" stop-color="#3d7bff"/>
+    </linearGradient>
+  </defs>
+  ${pipe("mp_main", "M68 61 H106")}
+  ${pipe("mp_tank", "M106 61 V31 H141")}
+  ${pipe("mp_floor", "M106 61 V89 H140")}
+  <g id="munit" class="mclick" data-e="power">
+    <rect x="4" y="28" width="64" height="66" rx="9" fill="url(#mgUnit)" stroke="#5d6775" stroke-width="1.5"/>
+    <circle cx="31" cy="61" r="24" fill="#16191e" stroke="#5d6775" stroke-width="1.2"/>
+    <g transform="translate(31 61)"><g id="mfan" class="fan"><circle r="22" fill="transparent"/>${blades}<circle r="4.5" class="hub"/></g></g>
+    <rect x="56" y="34" width="10" height="54" rx="3" fill="#1f242b"/>${grille}
+    <rect class="frost" x="4" y="28" width="64" height="66" rx="9" fill="#dff1ff"/>${ice}
+  </g>
+  <g id="mtank" class="mclick" data-e="water_heater">
+    <rect class="shell" x="141" y="4" width="30" height="58" rx="15" fill="#20252c" stroke="#76808d" stroke-width="2.2"/>
+    <rect x="144.5" y="7.5" width="23" height="51" rx="11.5" fill="url(#mgTank)"/>
+  </g>
+  <g id="mfloor" class="mclick" data-e="climate">
+    ${waves}
+    <rect class="box" x="140" y="83" width="56" height="36" rx="7" fill="#1b1f25" stroke="#5d6775" stroke-width="1.5"/>
+    ${pipe("mc_floor", floorCoil, "coil")}
+  </g>
+</svg>`;
+}
+
+class VitocalMiniCard extends VitocalCard {
+  static getStubConfig() { return {}; }
+  setConfig(config) {
+    super.setConfig(Object.assign({ title: "PAC" }, config || {}));
+  }
+  getCardSize() { return 2; }
+  getGridOptions() { return { columns: 6, min_columns: 4, rows: 2 }; }
+
+  _build() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <style>${VC_CSS}${VC_MINI_CSS}</style>
+      <ha-card class="mwrap">
+        <div class="mini">
+          <div class="mclick" id="msvg">${buildMiniSVG()}</div>
+          <div style="min-width:0">
+            <div class="mtop">
+              <div class="mname" id="m_name"></div>
+              <span class="pill" id="m_mode"><span class="dot"></span><span id="m_mode_t">—</span></span>
+            </div>
+            <div class="mstats">
+              <div class="ms" data-e="outside_temp"><div class="l">Ext.</div><div class="v" id="m_out">—</div></div>
+              <div class="ms" data-e="supply_temp"><div class="l">Départ</div><div class="v" id="m_sup">—</div></div>
+              <div class="ms" data-e="dhw_temp"><div class="l">Ballon</div><div class="v" id="m_dhw">—</div></div>
+              <div class="ms" data-e="power" id="m_pow_w"><div class="l">Élec.</div><div class="v" id="m_pow">—</div></div>
+              <div class="ms" data-e="cop" id="m_cop_w"><div class="l">COP</div><div class="v" id="m_cop">—</div></div>
+            </div>
+          </div>
+        </div>
+      </ha-card>`;
+    root.addEventListener("click", (ev) => {
+      const path = ev.composedPath();
+      const nav = this._config.navigation_path;
+      if (nav && path.some((n) => n.id === "msvg")) {
+        history.pushState(null, "", nav);
+        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+        return;
+      }
+      const el = path.find((n) => n.dataset && n.dataset.e);
+      const id = el ? this._eid(el.dataset.e) : this._eid("climate");
+      if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
+    });
+    this._applyLayout();
+  }
+
+  _applyLayout() {
+    const n = this.shadowRoot && this.shadowRoot.getElementById("m_name");
+    if (n) n.textContent = this._config.title || "";
+  }
+
+  _update() {
+    if (!this._hass || !this.shadowRoot) return;
+    if (!this._map) this._resolveAll();
+    const S = this._computeState();
+    const { mode, modeLabel, compOn, cooling, defrost, fanOn, ratio, pumpOn, target, wSup, wSpd, sup, power, cop, defrostPassive } = S;
+
+    const pill = this._$("m_mode");
+    pill.style.setProperty("--mc", VC_MODES[mode].color);
+    pill.classList.toggle("live", mode !== "standby" && mode !== "off");
+    const short = { heating: "Chauffage", dhw: compOn ? "ECS" : "ECS · circ.", cooling: "Froid", circulation: modeLabel };
+    this._txt("m_mode_t", short[mode] || modeLabel);
+
+    const fan = this._$("mfan");
+    fan.classList.toggle("on", fanOn);
+    fan.style.setProperty("--fspd", `${defrostPassive ? 1.8 : (2.4 - 1.9 * ratio).toFixed(2)}s`);
+    fan.style.setProperty("--fc", defrostPassive ? "#bfe3ff" : cooling ? "#ff9f6b" : "#6fdc8c");
+    this._cls("munit", "defrost", defrost);
+
+    const toTank = target === "tank";
+    this._pipe("mp_main", pumpOn, wSup, false, wSpd);
+    this._pipe("mp_tank", pumpOn && toTank, wSup, false, wSpd);
+    this._pipe("mp_floor", pumpOn && !toTank, wSup, false, wSpd);
+    this._pipe("mc_floor", pumpOn && !toTank, wSup, false, wSpd);
+
+    const tDhw = this._n("dhw_temp");
+    const hot = tempColor(tDhw);
+    this._$("mts1").setAttribute("stop-color", hot);
+    this._$("mts2").setAttribute("stop-color", hot);
+    this._$("mts2").setAttribute("offset", tDhw != null ? clamp(0.15 + (tDhw - 25) / 60, 0.15, 0.6).toFixed(2) : "0.4");
+    this._cls("mtank", "charging", pumpOn && toTank);
+
+    const floor = this._$("mfloor");
+    floor.classList.toggle("on", pumpOn && !toTank);
+    floor.classList.toggle("heat", pumpOn && !toTank && compOn && !cooling && !defrost);
+    floor.classList.toggle("cool", pumpOn && !toTank && compOn && cooling);
+    floor.style.setProperty("--flc", wSup);
+    floor.style.setProperty("--wvc", cooling ? "#7fe3ff" : "#ff9a4d");
+
+    const deg = (v) => (v == null ? "—" : `${this._f(v, 1)}<small>°</small>`);
+    this._html("m_out", deg(this._n("outside_temp")));
+    this._html("m_sup", deg(sup));
+    this._html("m_dhw", deg(tDhw));
+    this._html("m_pow", power != null ? `${this._f(power, 0)}<small>W</small>` : "—");
+    this._html("m_cop", cop != null ? this._f(cop, 1) : "—");
+    this._cls("m_cop_w", "hide", !(compOn && cop != null));
+  }
+}
+
 if (!customElements.get("vitocal-card")) customElements.define("vitocal-card", VitocalCard);
+if (!customElements.get("vitocal-mini-card")) customElements.define("vitocal-mini-card", VitocalMiniCard);
 window.customCards = window.customCards || [];
 if (!window.customCards.find((c) => c.type === "vitocal-card")) {
   window.customCards.push({
     type: "vitocal-card",
     name: "Vitocal — Pompe à chaleur animée",
     description: "Schéma animé Viessmann Vitocal (ViCare) : chauffage plancher, ECS, rafraîchissement, dégivrage.",
+    preview: true,
+  });
+}
+if (!window.customCards.find((c) => c.type === "vitocal-mini-card")) {
+  window.customCards.push({
+    type: "vitocal-mini-card",
+    name: "Vitocal — Mini",
+    description: "Version compacte animée : mode, températures, puissance et COP.",
     preview: true,
   });
 }
