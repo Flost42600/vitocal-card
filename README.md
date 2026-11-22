@@ -1,7 +1,7 @@
 # Vitocal Card
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-1.3.0-orange)
+![Version](https://img.shields.io/badge/version-1.3.1-orange)
 
 Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal** via l'intégration officielle **ViCare** de Home Assistant.
 
@@ -80,7 +80,7 @@ Le bouton **Expert** dans l'en-tête de la grande carte affiche le circuit frigo
 | Point | Contenu |
 |---|---|
 | **Aspiration** (évaporateur → compresseur) | BP, température d'évaporation saturée, température d'aspiration, surchauffe (SH) |
-| **Refoulement** (compresseur → condenseur) | HP, température de condensation saturée, température de refoulement, surchauffe au refoulement (DSH) |
+| **Refoulement** (compresseur → condenseur) | HP, température de condensation saturée, température de refoulement |
 | **Liquide** (condenseur → détendeur) | Température liquide condenseur, sous-refroidissement (SR) |
 | **Après détente** (détendeur → évaporateur) | Température liquide évaporateur, écart avec l'air extérieur (ou le retour d'eau en froid) |
 
@@ -94,14 +94,12 @@ Courbe de saturation du propane (CoolProp, −40 à 80 °C, interpolation en ln 
 - **T. condensation** = Tsat(HP), ou à défaut liquide condenseur + sous-refroidissement ViCare.
 - **Surchauffe** = T aspiration − T évaporation (le capteur ViCare est affiché, et la valeur calculée en complément).
 - **Sous-refroidissement** = T condensation − T liquide condenseur.
-- **Surchauffe refoulement** = T refoulement − T condensation.
-- **Rapport de compression** = HP abs / BP abs.
 
 Les valeurs estimées sont marquées « ≈ » et affichées en gris.
 
 ### Tuiles « Circuit frigorifique »
 
-Surchauffe (diagnostic : < 2 K faible, 2–10 K normale, > 10 K élevée), sous-refroidissement, T. évaporation, T. condensation, surchauffe refoulement, écart condensation/évaporation avec rapport de compression. Les tuiles sans donnée sont masquées.
+Surchauffe (diagnostic : < 2 K faible, 2–10 K normale, > 10 K élevée), sous-refroidissement, T. évaporation, T. condensation. Les tuiles sans donnée sont masquées.
 
 ### Entités
 

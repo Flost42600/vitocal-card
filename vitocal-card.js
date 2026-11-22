@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.3.0
+ * Version 1.3.1
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.3.0";
+const VC_VERSION = "1.3.1";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -616,8 +616,6 @@ class VitocalCard extends HTMLElement {
             <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">Sous-refroid.</div><div class="tv" id="x_sc">—</div><div class="ts" id="x_sc_s"></div></div>
             <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">T. évaporation</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
             <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">T. condensation</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
-            <div class="tile" data-e="compressor_outlet_temp" id="x_dsh_w"><div class="tl">Surch. refoul.</div><div class="tv" id="x_dsh">—</div><div class="ts" id="x_dsh_s"></div></div>
-            <div class="tile" data-e="compressor_outlet_pressure" id="x_lift_w"><div class="tl">Écart cond./évap.</div><div class="tv" id="x_lift">—</div><div class="ts" id="x_lift_s"></div></div>
           </div>
         </div>
       </ha-card>`;
@@ -1023,12 +1021,6 @@ class VitocalCard extends HTMLElement {
     R.sh = shS != null ? shS : R.shCalc;
     R.scCalc = R.tCond != null && R.tCondSrc === "hp" && tLiq != null ? R.tCond - tLiq : null;
     R.sc = scS != null ? scS : R.scCalc;
-    R.dsh = tDis != null && R.tCond != null ? tDis - R.tCond : null;
-    R.lift = R.tCond != null && R.tEvap != null ? R.tCond - R.tEvap : null;
-    const hA = hp != null ? hp + off : R.hpCalc != null ? R.hpCalc + off : null;
-    const bA = bp != null ? bp + off : R.bpCalc != null ? R.bpCalc + off : null;
-    R.ratio = hA && bA ? hA / bA : null;
-    R.ratioCalc = hp == null || bp == null;
     return R;
   }
 
@@ -1072,7 +1064,7 @@ class VitocalCard extends HTMLElement {
     const dis = [
       R.hp != null ? L(`HP ${f1(R.hp)} bar`) : R.hpCalc != null ? L(`HP ≈ ${f1(R.hpCalc)} bar`, true) : null,
       R.tCond != null ? L(`T. cond. ${f1(R.tCond)} °C`, R.tCondSrc !== "hp") : null,
-      R.tDis != null ? L([`Ref. ${f1(R.tDis)} °C`, R.dsh != null ? `DSH ${f1(R.dsh)} K` : null].filter(Boolean).join(" · ")) : null,
+      R.tDis != null ? L(`Refoulement ${f1(R.tDis)} °C`) : null,
     ];
     const liq = [
       R.tLiq != null ? L(`${f1(R.tLiq)} °C`) : null,
@@ -1095,7 +1087,6 @@ class VitocalCard extends HTMLElement {
     const show = (id, v) => this._cls(id, "hide", v == null);
     this._txt("x_head", `Circuit frigorifique · ${R.fluid}`);
     show("x_sh_w", R.sh); show("x_sc_w", R.sc); show("x_te_w", R.tEvap); show("x_tc_w", R.tCond);
-    show("x_dsh_w", R.dsh); show("x_lift_w", R.lift);
 
     if (R.sh != null) {
       this._html("x_sh", `${f1(R.sh)}<small>K</small>`);
@@ -1119,14 +1110,6 @@ class VitocalCard extends HTMLElement {
     if (R.tCond != null) {
       this._html("x_tc", `${f1(R.tCond)}<small>°C</small>`);
       this._txt("x_tc_s", R.tCondSrc === "hp" ? `saturation à ${f1(R.hp)} bar` : `liquide + SR · HP ≈ ${f1(R.hpCalc)} bar`);
-    }
-    if (R.dsh != null) {
-      this._html("x_dsh", `${f1(R.dsh)}<small>K</small>`);
-      this._txt("x_dsh_s", `refoulement ${f1(R.tDis)} °C`);
-    }
-    if (R.lift != null) {
-      this._html("x_lift", `${f1(R.lift)}<small>K</small>`);
-      this._txt("x_lift_s", R.ratio != null ? `rapport ${R.ratioCalc ? "≈ " : ""}${f1(R.ratio)}` : "");
     }
   }
 }
