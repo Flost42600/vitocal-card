@@ -1,0 +1,107 @@
+# Vitocal Card
+
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+[![Release](https://img.shields.io/github/v/release/Flost42600/vitocal-card)](https://github.com/Flost42600/vitocal-card/releases)
+[![Licence : MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](LICENSE)
+
+Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal**, basée sur l'intégration officielle **ViCare** de Home Assistant. Elle affiche un schéma animé de toute l'installation et un onglet **Optimisation** qui analyse l'historique et propose des réglages de courbe de chauffe.
+
+🇬🇧 [English version](README.md)
+
+![Chauffage plancher](images/heating.png)
+
+## Fonctions
+
+- **Schéma animé** : unité extérieure, circuit frigorifique, pompe, vanne 3 voies, ballon ECS, plancher chauffant/rafraîchissant.
+- **Animations par mode** : chauffage plancher, production ECS, rafraîchissement (cycle inversé), dégivrage actif/passif, préparation/circulation, veille.
+- **Onglet Optimisation** : suggestion de loi d'eau avec bouton *Appliquer*, signature énergétique, COP selon la température extérieure, démarrages et cycles, PAC et solaire, bilan mensuel en kWh et €.
+- **Mode expert (R290)** : étiquettes positionnées sur le cycle (aspiration, refoulement, liquide, après détente), saturation calculée depuis les pressions, surchauffe et sous-refroidissement.
+- **Mini-carte** pour les tableaux de bord compacts.
+- **Auto-détection** des entités ViCare, chaque entité peut être remplacée.
+- **Français et anglais** selon la langue de Home Assistant.
+
+## Installation
+
+**HACS** : HACS → ⋮ → **Dépôts personnalisés** → `https://github.com/Flost42600/vitocal-card`, catégorie **Tableau de bord** → **Vitocal Card** → Télécharger, puis recharger le navigateur.
+
+**Manuelle** : copier `vitocal-card.js` dans `/config/www/`, ajouter la ressource `/local/vitocal-card.js` (Module JavaScript), recharger.
+
+```yaml
+type: custom:vitocal-card
+title: Vitocal
+```
+
+```yaml
+type: custom:vitocal-mini-card
+title: Vitocal
+navigation_path: /lovelace/pac   # optionnel
+```
+
+## Onglet Optimisation
+
+La carte lit les **statistiques long terme** de Home Assistant (recorder), sur 14, 30 ou 90 jours.
+
+### Suggestion de loi d'eau
+
+La courbe est reconstruite avec la formule Viessmann :
+`départ = consigne + décalage − pente × Δ × (1,4347 + 0,021 Δ + 247,9·10⁻⁶ Δ²)`, avec `Δ = ext − consigne`.
+
+Depuis le dernier changement de courbe, la carte analyse :
+
+| Signal | Interprétation |
+|---|---|
+| Écart pièce / consigne selon la température extérieure | Trop chaud par tous les temps → baisser le **décalage**. Trop chaud seulement par froid → baisser la **pente**. Trop frais par froid → monter la pente. |
+| Temps de marche du compresseur par grand froid | Marche quasi continue avec une pièce sous la consigne → courbe trop basse. |
+| Démarrages par jour et durée des cycles par temps doux | Cycles courts avec une pièce trop chaude → départ trop chaud, baisser le décalage. |
+
+Un seul paramètre change à la fois (pente ±1 pas, décalage ±2 K maximum), avec le gain estimé (≈ 2,5 % de COP par degré de départ en moins) et un niveau de confiance. Après un changement, la carte **attend 4 jours** (inertie du plancher). **Appliquer** demande confirmation puis appelle `number.set_value`. Ce sont des règles de bon sens, pas une garantie : surveille ton confort après chaque réglage.
+
+### Autres graphiques
+
+- **Signature énergétique** : kWh de chauffage par jour selon la température extérieure moyenne, droite de tendance, kWh par °C, température d'arrêt du chauffage.
+- **COP selon la température extérieure** : COP journalier (chaleur / électricité).
+- **Démarrages et cycles** : démarrages par jour, durée moyenne d'un cycle, alerte cycles courts (< 20 min).
+- **PAC et solaire** : profil horaire PAC vs production PV, part de la PAC pendant la production, créneau conseillé pour l'ECS.
+- **Bilan mensuel** : chauffage / ECS / froid en kWh, coût au prix actuel, kWh par DJU (base 17 °C).
+
+## Mode expert (R290)
+
+Bouton **Expert** dans l'en-tête. Saturation calculée avec la courbe du propane (CoolProp, −40 à 80 °C, écart < 0,05 K). Sans BP, la température liquide évaporateur sert d'évaporation et la BP est estimée (≈). Surchauffe : < 2 K faible, 2–10 K normale, > 10 K élevée. Les étiquettes changent de côté en cycle inversé.
+
+## Configuration
+
+```yaml
+type: custom:vitocal-card
+title: Vitocal
+language: fr               # optionnel : fr ou en
+dhw_threshold: 40          # °C : seuil de départ pour détecter la production ECS
+max_power: 4500            # W : puissance max onduleur
+show_header: true
+show_stats: true
+show_optimization: true
+optimization_days: 30      # 14, 30 ou 90
+hdd_base: 17               # °C : base des DJU
+expert_mode: false
+show_expert_toggle: true
+refrigerant: R290
+pressure_type: absolute    # ou relative
+device_id: abc123          # optionnel
+entities:                  # optionnel : remplacer une entité (null = masquer)
+  room_temp: sensor.sonde_de_temperature_chauffage
+  pv_power: sensor.inverter_puissance_active
+  price: sensor.prix_electricite
+```
+
+Les clés d'entités disponibles sont listées dans le [README anglais](README.md#entity-keys).
+
+### Entités ViCare à activer
+
+Dans **Paramètres → Appareils et services → ViCare → ta PAC → Entités**, afficher les entités désactivées et activer : modulation du compresseur, températures et pressions d'entrée/sortie du compresseur, température liquide condenseur, température liquide évaporateur, surchauffe évaporateur, rotation de la pompe du circuit primaire.
+
+## Détection ECS
+
+ViCare n'expose pas la vanne 3 voies : la carte considère que la PAC chauffe le ballon quand le départ dépasse `dhw_threshold` (hystérésis 3 K) ou que la charge unique est active. Pour une détection plus fine, crée un `binary_sensor` template et passe-le en `dhw_active` (exemple dans le [README anglais](README.md#dhw-detection)).
+
+## Licence
+
+[MIT](LICENSE)

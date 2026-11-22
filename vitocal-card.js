@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.3.1
+ * Version 1.4.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.3.1";
+const VC_VERSION = "1.4.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -49,6 +49,11 @@ const VC_DEFAULTS = {
   heating_rod_hours: "sensor.e3_vitocal_heating_rod_hours",
   room_temp: "sensor.sonde_de_temperature_chauffage",
   condensation_protection: "input_boolean.protection_condensation_plancher",
+  heating_curve_slope: "number.e3_vitocal_heating_curve_slope",
+  heating_curve_shift: "number.e3_vitocal_decalage_de_la_courbe_de_chauffe",
+  normal_temp: "number.e3_vitocal_normal_temperature",
+  pv_power: "sensor.inverter_puissance_active",
+  price: "sensor.garage_mesure_du_courant_prix_electricite",
   // Entités ViCare désactivées par défaut — détectées automatiquement dès qu'elles sont activées
   compressor_modulation: null,
   compressor_inlet_temp: null,
@@ -104,6 +109,9 @@ const VC_DISCOVERY = {
   overheat: ["sensor", ["evaporator_overheat_temperature"]],
   subcooling: ["sensor", ["condenser_subcooling_temperature"]],
   pump_rotation: ["sensor", ["primary_circuit_pump_rotation"]],
+  heating_curve_slope: ["number", ["heating_curve_slope"]],
+  heating_curve_shift: ["number", ["heating_curve_shift"]],
+  normal_temp: ["number", ["normal_temperature"]],
 };
 
 const VC_PHASES = {
@@ -117,6 +125,23 @@ const VC_PROGRAMS = {
   comfortCoolingEnergySaving: "Froid confort · éco", fixed: "Fixe", forcedLastFromSchedule: "Prolongé", frostprotection: "Hors-gel", standby: "Veille",
 };
 const VC_DHW_MODES = { efficient: "Éco", efficient_with_min_comfort: "Éco + confort", off: "Arrêt", comfort: "Confort", eco: "Éco" };
+const VC_LABELS = {
+  fr: {
+    phases: VC_PHASES, programs: VC_PROGRAMS, dhw: VC_DHW_MODES,
+    modes: { heating: "Chauffage plancher", dhw: "Production ECS", cooling: "Rafraîchissement", defrost: "Dégivrage", circulation: "Circulation", standby: "Veille", off: "Arrêt" },
+  },
+  en: {
+    phases: { off: "Off", ready: "Ready", preparing: "Preparing", heating: "Heating", cooling: "Cooling", defrost: "Defrost", passive_defrost: "Passive defrost", preparing_defrost: "Defrost prep.", pause: "Pause" },
+    programs: {
+      normalHeating: "Normal", normalEnergySaving: "Normal · eco", reducedHeating: "Reduced", reducedEnergySaving: "Reduced · eco",
+      comfortHeating: "Comfort", comfortEnergySaving: "Comfort · eco", normalCooling: "Normal cooling", normalCoolingEnergySaving: "Normal cooling · eco",
+      reducedCooling: "Reduced cooling", reducedCoolingEnergySaving: "Reduced cooling · eco", comfortCooling: "Comfort cooling",
+      comfortCoolingEnergySaving: "Comfort cooling · eco", fixed: "Fixed", forcedLastFromSchedule: "Extended", frostprotection: "Frost protection", standby: "Standby",
+    },
+    dhw: { efficient: "Eco", efficient_with_min_comfort: "Eco + comfort", off: "Off", comfort: "Comfort", eco: "Eco" },
+    modes: { heating: "Floor heating", dhw: "DHW heating", cooling: "Cooling", defrost: "Defrost", circulation: "Circulation", standby: "Standby", off: "Off" },
+  },
+};
 
 const VC_MODES = {
   heating:     { label: "Chauffage plancher", color: "#ff8a3d" },
@@ -207,7 +232,7 @@ function satP(table, t) { // température -> pression absolue de saturation
 /* ------------------------------------------------------------------------------------------ */
 /*  SVG statique                                                                               */
 /* ------------------------------------------------------------------------------------------ */
-function buildSVG() {
+function buildSVG(t = (k) => k) {
   const evapCoil = serpV(395, 384, 406, 216, 354, 10, 205, 365);
   const condCoil = serpV(640, 629, 651, 216, 354, 10, 205, 365);
   const tankCoil = "M990 195 H1085 a12.5 12.5 0 0 1 0 25 H1015 a12.5 12.5 0 0 0 0 25 H1085 a12.5 12.5 0 0 1 0 25 H1015 a12.5 12.5 0 0 0 0 25 H1085 a12.5 12.5 0 0 1 0 25 H990";
@@ -236,7 +261,7 @@ function buildSVG() {
     `<g class="arr" style="animation-delay:${i * 0.25}s"><path d="M46 ${y} H78"/><path d="M70 ${y - 7} L80 ${y} L70 ${y + 7}"/></g>`).join("");
 
   return `
-<svg viewBox="0 0 1240 660" xmlns="http://www.w3.org/2000/svg" id="svg" role="img" aria-label="Schéma pompe à chaleur">
+<svg viewBox="0 0 1240 660" xmlns="http://www.w3.org/2000/svg" id="svg" role="img" aria-label="${t("aria")}">
   <defs>
     <linearGradient id="gUnit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b5462"/><stop offset="1" stop-color="#2a3039"/></linearGradient>
     <radialGradient id="gFan" cx="0.5" cy="0.5" r="0.5"><stop offset="0.55" stop-color="#14171c"/><stop offset="1" stop-color="#232830"/></radialGradient>
@@ -414,6 +439,7 @@ ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120
 .xbtn{font:600 11.5px inherit;font-family:inherit;padding:4px 10px;border-radius:999px;cursor:pointer;background:transparent;color:#9aa3ad;border:1px dashed rgba(255,255,255,.18);transition:all .2s}
 .xbtn:hover{color:#e6e9ee}.xbtn[aria-pressed="true"]{color:#c9b3ff;border:1px solid rgba(201,179,255,.45);background:rgba(201,179,255,.1)}
 .xbtn:focus-visible{outline:2px solid #c9b3ff;outline-offset:2px}
+.opt #b_xp,.opt .badge{display:none!important}
 .xp{display:none}.expert .xp{display:inline}
 .narrow .xp{display:none}
 .expert:not(.narrow) #t_cin,.expert:not(.narrow) #t_cout,.expert:not(.narrow) #t_cp,.expert:not(.narrow) #t_liq{display:none}
@@ -565,7 +591,7 @@ class VitocalCard extends HTMLElement {
 
   setConfig(config) {
     this._config = Object.assign(
-      { title: "Pompe à chaleur", dhw_threshold: 40, max_power: 4500, show_header: true, show_stats: true, entities: {} },
+      { dhw_threshold: 40, max_power: 4500, show_header: true, show_stats: true, entities: {} },
       config || {}
     );
     this._map = null;
@@ -588,36 +614,40 @@ class VitocalCard extends HTMLElement {
   _build() {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `
-      <style>${VC_CSS}</style>
+      <style>${VC_CSS}${VC_OPT_CSS}</style>
       <ha-card>
         <div class="hdr" id="hdr">
-          <div><div class="name" id="h_name"></div><div class="subt" id="h_sub"></div></div>
+          <div class="hname"><div><div class="name" id="h_name"></div><div class="subt" id="h_sub"></div></div>
+            <div class="tabs" id="tabs" role="tablist"><button role="tab" data-tab="schema" id="tab_s"></button><button role="tab" data-tab="opt" id="tab_o"></button></div></div>
           <div class="chips">
-            <span class="badge ice" id="b_frost">Hors-gel</span>
-            <span class="badge warn" id="b_cond">Anti-condensation</span>
-            <span class="badge hot" id="b_otc">Charge unique ECS</span>
-            <button class="xbtn" id="b_xp" aria-pressed="false" title="Afficher les données du circuit frigorifique">Expert</button>
+            <span class="badge ice" id="b_frost">${this._t("b_frost")}</span>
+            <span class="badge warn" id="b_cond">${this._t("b_cond")}</span>
+            <span class="badge hot" id="b_otc">${this._t("b_otc")}</span>
+            <button class="xbtn" id="b_xp" aria-pressed="false" title="${this._t("xp_title")}">Expert</button>
             <span class="pill" id="h_mode"><span class="dot"></span><span id="h_mode_t">—</span></span>
           </div>
         </div>
-        <div class="wrap">${buildSVG()}</div>
+        <div id="v_schema">
+        <div class="wrap">${buildSVG((k) => this._t(k))}</div>
         <div class="tiles" id="tiles">
-          <div class="tile" data-e="power"><div class="tl">Électrique</div><div class="tv" id="k_pow">—</div><div class="ts" id="k_pow_s">Onduleur</div></div>
-          <div class="tile" data-e="thermal_power"><div class="tl">Thermique</div><div class="tv" id="k_th">—</div><div class="ts" id="k_th_s"></div></div>
-          <div class="tile" data-e="cop"><div class="tl">COP instantané</div><div class="tv" id="k_cop">—</div><div class="cop-bar"><i id="k_cop_b"></i></div></div>
+          <div class="tile" data-e="power"><div class="tl">${this._t("k_elec")}</div><div class="tv" id="k_pow">—</div><div class="ts" id="k_pow_s">${this._t("k_inv")}</div></div>
+          <div class="tile" data-e="thermal_power"><div class="tl">${this._t("k_th")}</div><div class="tv" id="k_th">—</div><div class="ts" id="k_th_s"></div></div>
+          <div class="tile" data-e="cop"><div class="tl">${this._t("k_cop")}</div><div class="tv" id="k_cop">—</div><div class="cop-bar"><i id="k_cop_b"></i></div></div>
           <div class="tile" data-e="spf_total"><div class="tl">SCOP</div><div class="tv" id="k_spf">—</div><div class="ts" id="k_spf_s"></div></div>
-          <div class="tile" data-e="energy_today"><div class="tl">Aujourd'hui</div><div class="tv" id="k_en">—</div><div class="ts" id="k_en_s"></div></div>
-          <div class="tile" data-e="compressor_hours"><div class="tl">Compresseur</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
+          <div class="tile" data-e="energy_today"><div class="tl">${this._t("k_today")}</div><div class="tv" id="k_en">—</div><div class="ts" id="k_en_s"></div></div>
+          <div class="tile" data-e="compressor_hours"><div class="tl">${this._t("k_comp")}</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
         </div>
         <div class="xpanel">
-          <div class="xph" id="x_head">Circuit frigorifique</div>
+          <div class="xph" id="x_head">${this._t("xp_head")}</div>
           <div class="tiles">
-            <div class="tile" data-e="overheat" id="x_sh_w"><div class="tl">Surchauffe</div><div class="tv" id="x_sh">—</div><div class="ts" id="x_sh_s"></div></div>
-            <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">Sous-refroid.</div><div class="tv" id="x_sc">—</div><div class="ts" id="x_sc_s"></div></div>
-            <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">T. évaporation</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
-            <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">T. condensation</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
+            <div class="tile" data-e="overheat" id="x_sh_w"><div class="tl">${this._t("x_sh")}</div><div class="tv" id="x_sh">—</div><div class="ts" id="x_sh_s"></div></div>
+            <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">${this._t("x_sc")}</div><div class="tv" id="x_sc">—</div><div class="ts" id="x_sc_s"></div></div>
+            <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">${this._t("x_te")}</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
+            <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">${this._t("x_tc")}</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
           </div>
         </div>
+        </div>
+        <div id="v_opt"><div class="obar" id="o_bar"></div><div id="o_body"></div><div class="vtip" id="vtip"></div></div>
       </ha-card>`;
     const xbtn = root.getElementById("b_xp");
     let stored = null;
@@ -631,12 +661,14 @@ class VitocalCard extends HTMLElement {
     });
     root.addEventListener("click", (ev) => {
       const el = ev.composedPath().find((n) => n.dataset && n.dataset.e);
-      if (!el) return;
+      if (!el || el.closest && el.closest("#v_opt")) return;
       const id = this._eid(el.dataset.e);
       if (!id) return;
       this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
     });
     this._applyLayout();
+    if (!this._resolved) { this._map = null; }
+    this._optInit();
     const card = root.querySelector("ha-card");
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((ent) => {
@@ -655,7 +687,7 @@ class VitocalCard extends HTMLElement {
     const r = this.shadowRoot;
     r.getElementById("hdr").style.display = this._config.show_header === false ? "none" : "";
     r.getElementById("tiles").style.display = this._config.show_stats === false ? "none" : "";
-    r.getElementById("h_name").textContent = this._config.title || "";
+    r.getElementById("h_name").textContent = this._config.title != null ? this._config.title : this._hass ? this._t("default_title") : "";
     const xb = r.getElementById("b_xp");
     if (xb) {
       xb.style.display = this._config.show_expert_toggle === false ? "none" : "";
@@ -782,10 +814,10 @@ class VitocalCard extends HTMLElement {
 
     const wSpd = flow != null && flow > 0 ? `${clamp(2.4 - flow * 0.9, 0.55, 2.4).toFixed(2)}s` : compOn ? "1.2s" : "2s";
 
-    let modeLabel = VC_MODES[mode].label;
-    if (mode === "defrost") modeLabel = VC_PHASES[phase] || modeLabel;
-    if (mode === "circulation" && phase === "preparing") modeLabel = "Préparation";
-    if (mode === "dhw" && !compOn) modeLabel = "ECS · circulation";
+    let modeLabel = this._lbl("modes", mode);
+    if (mode === "defrost") modeLabel = this._lbl("phases", phase);
+    if (mode === "circulation" && phase === "preparing") modeLabel = this._t("prep");
+    if (mode === "dhw" && !compOn) modeLabel = this._t("dhw_circ");
     let ratio = mod != null ? mod / 100 : power != null ? power / (Number(cfg.max_power) || 4500) : 0.5;
     ratio = clamp(ratio, 0.05, 1);
     const fanOn = (compOn && !defrostActive) || defrostPassive;
@@ -814,15 +846,12 @@ class VitocalCard extends HTMLElement {
     const pill = this._$("h_mode");
     pill.style.setProperty("--mc", m.color);
     pill.classList.toggle("live", mode !== "standby" && mode !== "off");
-    let modeLabel = m.label;
-    if (mode === "defrost") modeLabel = VC_PHASES[phase] || m.label;
-    if (mode === "circulation" && phase === "preparing") modeLabel = "Préparation";
-    if (mode === "dhw" && !compOn) modeLabel = "ECS · circulation";
+    const modeLabel = S.modeLabel;
     this._txt("h_mode_t", modeLabel);
-    const progTxt = prog ? (VC_PROGRAMS[prog] || prog) : null;
+    const progTxt = prog ? this._lbl("programs", prog) : null;
     const tgt = ca.temperature;
     const subParts = [];
-    if (vMode) subParts.push({ heating: "Mode chauffage", cooling: "Mode froid", heatingCooling: "Chauffage + froid", standby: "Veille" }[vMode] || vMode);
+    if (vMode) subParts.push(["heating", "cooling", "heatingCooling", "standby"].includes(vMode) ? this._t("vm_" + vMode) : vMode);
     if (progTxt) subParts.push(progTxt);
     this._txt("h_sub", subParts.join(" · "));
     this._cls("b_frost", "show", this._on("frost_protection"));
@@ -851,7 +880,7 @@ class VitocalCard extends HTMLElement {
     unit.classList.toggle("defrost", defrost);
     if (power == null) { const cp = this._n("compressor_power"); if (cp != null) power = cp * 1000; }
     this._txt("t_power", power != null ? `${this._f(power, 0)}${this._narrow ? "" : " "}W` : null);
-    this._txt("t_fan", mod != null ? `Modulation ${this._f(mod, 0)} %` : fanOn ? "Ventilateur actif" : "Ventilateur arrêté");
+    this._txt("t_fan", mod != null ? this._t("fan_mod", { m: this._f(mod, 0) }) : fanOn ? this._t("fan_on") : this._t("fan_off"));
 
     // --- circuit primaire ---
     this._pipe("a_in", fanOn, airCol, false, `${(1.9 - 1.2 * ratio).toFixed(2)}s`);
@@ -888,7 +917,7 @@ class VitocalCard extends HTMLElement {
     const cp = this._n("compressor_outlet_pressure");
     this._txt("t_cp", cp != null ? `${this._f(cp, 2)} bar` : null);
     this._txt("t_mod", mod != null ? `${this._f(mod, 0)} %` : compOn && power != null ? `≈${this._f(clamp(ratio * 100, 0, 100), 0)} %` : null);
-    this._txt("t_phase", phase ? (VC_PHASES[phase] || phase) : null);
+    this._txt("t_phase", phase ? this._lbl("phases", phase) : null);
     const xp = !!this._expert;
     this._txt("t_liq", this._T("liquid_temp"));
 
@@ -929,9 +958,9 @@ class VitocalCard extends HTMLElement {
     const tDhw = this._n("dhw_temp");
     const tTgt = this._n("dhw_target") ?? (this._st("water_heater") ? parseFloat(this._st("water_heater").attributes.temperature) : null);
     this._txt("t_dhw", tDhw != null ? `${this._f(tDhw, 1)}${this._deg()}` : "—");
-    this._txt("t_dhwt", tTgt != null && !isNaN(tTgt) ? `cible ${this._f(tTgt, 0)} °C` : null);
+    this._txt("t_dhwt", tTgt != null && !isNaN(tTgt) ? this._t("target", { t: this._f(tTgt, 0) }) : null);
     const dm = this._s("dhw_mode");
-    this._txt("t_dhwm", dm ? `ECS · ${VC_DHW_MODES[dm] || dm}` : null);
+    this._txt("t_dhwm", dm ? this._t("dhw_mode_l", { m: this._lbl("dhw", dm) }) : null);
     const hot = tempColor(tDhw);
     const frac = tDhw != null ? clamp((tDhw - 25) / ((tTgt || 55) - 25), 0, 1) : 0.5;
     this._$("ts1").setAttribute("stop-color", hot);
@@ -959,19 +988,19 @@ class VitocalCard extends HTMLElement {
 
     const room = this._n("room_temp") ?? (ca.current_temperature != null ? Number(ca.current_temperature) : null);
     this._txt("t_room", room != null ? `${this._f(room, 1)}${this._deg()}` : "—");
-    this._txt("t_roomt", tgt != null ? `Consigne ${this._f(Number(tgt), tgt % 1 ? 1 : 0)} °C` : null);
+    this._txt("t_roomt", tgt != null ? this._t("setpoint", { t: this._f(Number(tgt), tgt % 1 ? 1 : 0) }) : null);
     this._txt("t_prog", progTxt);
 
     // --- tuiles ---
     if (this._config.show_stats !== false) {
       this._html("k_pow", power != null ? `${this._f(power, 0)}<small>W</small>` : "—");
-            this._txt("k_pow_s", compOn ? (VC_PHASES[phase] || "Compresseur actif") : "Compresseur arrêté");
+            this._txt("k_pow_s", compOn ? (VC_PHASES[phase] ? this._lbl("phases", phase) : this._t("comp_on")) : this._t("comp_off"));
 
       let th = this._n("thermal_power"), thCalc = false;
       if (th != null) { const u = this._unit("thermal_power"); if (u === "W") th = th / 1000; }
       if ((th == null || th <= 0) && compOn && flow != null && flow > 0 && sup != null && ret != null) { th = flow * 1.163 * Math.abs(sup - ret); thCalc = true; }
       this._html("k_th", th != null ? `${thCalc ? "≈" : ""}${this._f(th, 2)}<small>kW</small>` : "—");
-      this._txt("k_th_s", thCalc ? "débit × ΔT" : mode === "dhw" ? "vers ballon" : mode === "cooling" ? "froid plancher" : "vers plancher");
+      this._txt("k_th_s", this._t(thCalc ? "th_calc" : mode === "dhw" ? "th_tank" : mode === "cooling" ? "th_cool" : "th_floor"));
 
       let cop = null;
       if (power != null && power > 100 && th != null && th > 0) cop = clamp((th * 1000) / power, 0, 9.9);
@@ -981,16 +1010,16 @@ class VitocalCard extends HTMLElement {
 
       const spf = this._n("spf_total"), sh = this._n("spf_heating"), sd = this._n("spf_dhw");
       this._html("k_spf", spf != null ? this._f(spf, 1) : "—");
-      this._txt("k_spf_s", [sh != null ? `Ch ${this._f(sh, 1)}` : null, sd != null ? `ECS ${this._f(sd, 1)}` : null].filter(Boolean).join(" · "));
+      this._txt("k_spf_s", [sh != null ? `${this._t("s_heat")} ${this._f(sh, 1)}` : null, sd != null ? `${this._t("s_dhw")} ${this._f(sd, 1)}` : null].filter(Boolean).join(" · "));
 
       const kwh = this._n("energy_today");
       const eh = this._n("energy_heating_today"), ed = this._n("energy_dhw_today"), ec = this._n("energy_cooling_today");
       this._html("k_en", kwh != null ? `${this._f(kwh, 1)}<small>kWh</small>` : "—");
-      this._txt("k_en_s", [eh != null ? `Ch ${this._f(eh, 1)}` : null, ed != null ? `ECS ${this._f(ed, 1)}` : null, ec ? `Froid ${this._f(ec, 1)}` : null].filter(Boolean).join(" · "));
+      this._txt("k_en_s", [eh != null ? `${this._t("s_heat")} ${this._f(eh, 1)}` : null, ed != null ? `${this._t("s_dhw")} ${this._f(ed, 1)}` : null, ec ? `${this._t("s_cool")} ${this._f(ec, 1)}` : null].filter(Boolean).join(" · "));
 
       const hrs = this._n("compressor_hours"), starts = this._n("compressor_starts");
       this._html("k_comp", hrs != null ? `${this._f(hrs, 0)}<small>h</small>` : "—");
-      this._txt("k_comp_s", starts != null ? `${this._f(starts, 0)} dém.${hrs && starts ? ` · ${this._f(hrs / starts, 1)} h/dém.` : ""}` : "");
+      this._txt("k_comp_s", starts != null ? `${this._t("starts_s", { n: this._f(starts, 0) })}${hrs && starts ? ` · ${this._t("h_per", { v: this._f(hrs / starts, 1) })}` : ""}` : "");
     }
     if (xp) this._updateExpert(compOn, cooling || defrostActive);
   }
@@ -1057,63 +1086,954 @@ class VitocalCard extends HTMLElement {
 
     // --- étiquettes positionnées sur le cycle ---
     const suc = [
-      R.bp != null ? L(`BP ${f1(R.bp)} bar`) : R.bpCalc != null ? L(`BP ≈ ${f1(R.bpCalc)} bar`, true) : null,
-      R.tEvap != null ? L(`T. évap. ${f1(R.tEvap)} °C`, R.tEvapSrc !== "bp") : null,
-      R.tSuc != null || R.sh != null ? L([R.tSuc != null ? `Asp. ${R.tSucCalc ? "≈ " : ""}${f1(R.tSuc)} °C` : null, R.sh != null ? `SH ${f1(R.sh)} K` : null].filter(Boolean).join(" · ")) : null,
+      R.bp != null ? L(`${this._t("l_bp")} ${f1(R.bp)} bar`) : R.bpCalc != null ? L(`${this._t("l_bp")} ≈ ${f1(R.bpCalc)} bar`, true) : null,
+      R.tEvap != null ? L(`${this._t("l_tevap")} ${f1(R.tEvap)} °C`, R.tEvapSrc !== "bp") : null,
+      R.tSuc != null || R.sh != null ? L([R.tSuc != null ? `${this._t("l_asp")} ${R.tSucCalc ? "≈ " : ""}${f1(R.tSuc)} °C` : null, R.sh != null ? `${this._t("l_sh")} ${f1(R.sh)} K` : null].filter(Boolean).join(" · ")) : null,
     ];
     const dis = [
-      R.hp != null ? L(`HP ${f1(R.hp)} bar`) : R.hpCalc != null ? L(`HP ≈ ${f1(R.hpCalc)} bar`, true) : null,
-      R.tCond != null ? L(`T. cond. ${f1(R.tCond)} °C`, R.tCondSrc !== "hp") : null,
-      R.tDis != null ? L(`Refoulement ${f1(R.tDis)} °C`) : null,
+      R.hp != null ? L(`${this._t("l_hp")} ${f1(R.hp)} bar`) : R.hpCalc != null ? L(`${this._t("l_hp")} ≈ ${f1(R.hpCalc)} bar`, true) : null,
+      R.tCond != null ? L(`${this._t("l_tcond")} ${f1(R.tCond)} °C`, R.tCondSrc !== "hp") : null,
+      R.tDis != null ? L(`${this._t("l_dis")} ${f1(R.tDis)} °C`) : null,
     ];
     const liq = [
       R.tLiq != null ? L(`${f1(R.tLiq)} °C`) : null,
-      R.sc != null ? L(`SR ${f1(R.sc)} K${R.scS == null ? " (calc.)" : ""}`) : null,
+      R.sc != null ? L(`${this._t("l_sr")} ${f1(R.sc)} K${R.scS == null ? " (calc.)" : ""}`) : null,
     ];
     const outT = this._n("outside_temp");
     const expL = [
       R.tEl != null ? L(`${f1(R.tEl)} °C`) : null,
       !compOn || R.tEl == null ? null
-        : rev ? (this._n("return_temp") != null ? L(`${f1(this._n("return_temp") - R.tEl)} K sous le retour eau`, true) : null)
-        : outT != null ? L(`${f1(outT - R.tEl)} K sous l'air ext.`, true) : null,
+        : rev ? (this._n("return_temp") != null ? L(this._t("below_ret", { d: f1(this._n("return_temp") - R.tEl) }), true) : null)
+        : outT != null ? L(this._t("below_air", { d: f1(outT - R.tEl) }), true) : null,
     ];
     const sl = rev ? { suc: "TR", dis: "TL", liq: "BL", exp: "BR" } : { suc: "TL", dis: "TR", liq: "BR", exp: "BL" };
-    this._tag("suc", sl.suc, "ASPIRATION", suc, has("compressor_inlet_pressure") ? this._eid("compressor_inlet_pressure") : this._eid("overheat"));
-    this._tag("dis", sl.dis, "REFOULEMENT", dis, this._eid("compressor_outlet_pressure") || this._eid("compressor_outlet_temp"));
-    this._tag("liq", sl.liq, "LIQUIDE", liq, this._eid("liquid_temp"));
-    this._tag("exp", sl.exp, "APRÈS DÉTENTE", expL, this._eid("evaporator_liquid_temp"));
+    this._tag("suc", sl.suc, this._t("tag_suc"), suc, has("compressor_inlet_pressure") ? this._eid("compressor_inlet_pressure") : this._eid("overheat"));
+    this._tag("dis", sl.dis, this._t("tag_dis"), dis, this._eid("compressor_outlet_pressure") || this._eid("compressor_outlet_temp"));
+    this._tag("liq", sl.liq, this._t("tag_liq"), liq, this._eid("liquid_temp"));
+    this._tag("exp", sl.exp, this._t("tag_exp"), expL, this._eid("evaporator_liquid_temp"));
 
     // --- tuiles ---
     const show = (id, v) => this._cls(id, "hide", v == null);
-    this._txt("x_head", `Circuit frigorifique · ${R.fluid}`);
+    this._txt("x_head", `${this._t("xp_head")} · ${R.fluid}`);
     show("x_sh_w", R.sh); show("x_sc_w", R.sc); show("x_te_w", R.tEvap); show("x_tc_w", R.tCond);
 
     if (R.sh != null) {
       this._html("x_sh", `${f1(R.sh)}<small>K</small>`);
-      let cls = "", txt = R.shS != null && R.shCalc != null ? `calc. ${f1(R.shCalc)} K` : R.shS == null ? "calculée" : "compresseur arrêté";
+      let cls = "", txt = R.shS != null && R.shCalc != null ? this._t("sh_calc", { v: f1(R.shCalc) }) : R.shS == null ? this._t("sh_calced") : this._t("comp_off");
       if (compOn) {
-        if (R.sh < 2) { cls = "st-bad"; txt = "faible · risque retour liquide"; }
-        else if (R.sh <= 10) { cls = "st-ok"; txt = "normale (2–10 K)"; }
-        else { cls = "st-warn"; txt = "élevée · manque de fluide ?"; }
-        if (R.shS != null && R.shCalc != null) txt += ` · calc. ${f1(R.shCalc)} K`;
+        if (R.sh < 2) { cls = "st-bad"; txt = this._t("sh_low"); }
+        else if (R.sh <= 10) { cls = "st-ok"; txt = this._t("sh_ok"); }
+        else { cls = "st-warn"; txt = this._t("sh_high"); }
+        if (R.shS != null && R.shCalc != null) txt += ` · ${this._t("sh_calc", { v: f1(R.shCalc) })}`;
       }
       const el = this._$("x_sh_s"); el.className = "ts " + cls; el.textContent = txt;
     }
     if (R.sc != null) {
       this._html("x_sc", `${f1(R.sc)}<small>K</small>`);
-      this._txt("x_sc_s", R.scS != null ? (R.scCalc != null ? `calc. ${f1(R.scCalc)} K` : "sortie condenseur") : `T. cond. − liquide ${f1(R.tLiq)} °C`);
+      this._txt("x_sc_s", R.scS != null ? (R.scCalc != null ? this._t("sh_calc", { v: f1(R.scCalc) }) : this._t("sc_out")) : this._t("sc_calc", { v: f1(R.tLiq) }));
     }
     if (R.tEvap != null) {
       this._html("x_te", `${f1(R.tEvap)}<small>°C</small>`);
-      this._txt("x_te_s", R.tEvapSrc === "bp" ? `saturation à ${f1(R.bp)} bar` : `≈ liquide évap. · BP ≈ ${f1(R.bpCalc)} bar`);
+      this._txt("x_te_s", R.tEvapSrc === "bp" ? this._t("sat_at", { p: f1(R.bp) }) : this._t("te_liq", { p: f1(R.bpCalc) }));
     }
     if (R.tCond != null) {
       this._html("x_tc", `${f1(R.tCond)}<small>°C</small>`);
-      this._txt("x_tc_s", R.tCondSrc === "hp" ? `saturation à ${f1(R.hp)} bar` : `liquide + SR · HP ≈ ${f1(R.hpCalc)} bar`);
+      this._txt("x_tc_s", R.tCondSrc === "hp" ? this._t("sat_at", { p: f1(R.hp) }) : this._t("tc_sc", { p: f1(R.hpCalc) }));
     }
   }
 }
 
+
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Traductions                                                                                */
+/* ------------------------------------------------------------------------------------------ */
+const VC_I18N = {
+  fr: {
+    default_title: "Pompe à chaleur", aria: "Schéma pompe à chaleur",
+    b_frost: "Hors-gel", b_cond: "Anti-condensation", b_otc: "Charge unique ECS", xp_title: "Afficher les données du circuit frigorifique",
+    k_elec: "Électrique", k_inv: "Onduleur", k_th: "Thermique", k_cop: "COP instantané", k_today: "Aujourd'hui", k_comp: "Compresseur",
+    xp_head: "Circuit frigorifique", x_sh: "Surchauffe", x_sc: "Sous-refroid.", x_te: "T. évaporation", x_tc: "T. condensation",
+    prep: "Préparation", dhw_circ: "ECS · circulation",
+    vm_heating: "Mode chauffage", vm_cooling: "Mode froid", vm_heatingCooling: "Chauffage + froid", vm_standby: "Veille",
+    fan_mod: "Modulation {m} %", fan_on: "Ventilateur actif", fan_off: "Ventilateur arrêté",
+    target: "cible {t} °C", setpoint: "Consigne {t} °C", dhw_mode_l: "ECS · {m}",
+    comp_on: "Compresseur actif", comp_off: "Compresseur arrêté",
+    th_calc: "débit × ΔT", th_tank: "vers ballon", th_cool: "froid plancher", th_floor: "vers plancher",
+    s_heat: "Ch", s_dhw: "ECS", s_cool: "Froid", starts_s: "{n} dém.", h_per: "{v} h/dém.",
+    tag_suc: "ASPIRATION", tag_dis: "REFOULEMENT", tag_liq: "LIQUIDE", tag_exp: "APRÈS DÉTENTE",
+    l_bp: "BP", l_hp: "HP", l_tevap: "T. évap.", l_tcond: "T. cond.", l_asp: "Asp.", l_dis: "Refoulement", l_sh: "SH", l_sr: "SR",
+    below_air: "{d} K sous l'air ext.", below_ret: "{d} K sous le retour eau",
+    sh_calc: "calc. {v} K", sh_calced: "calculée", sh_low: "faible · risque retour liquide", sh_ok: "normale (2–10 K)", sh_high: "élevée · manque de fluide ?",
+    sc_out: "sortie condenseur", sc_calc: "T. cond. − liquide {v} °C",
+    sat_at: "saturation à {p} bar", te_liq: "≈ liquide évap. · BP ≈ {p} bar", tc_sc: "liquide + SR · HP ≈ {p} bar",
+    m_out: "Ext.", m_sup: "Départ", m_dhw: "Ballon", m_pow: "Élec.", sh_heat: "Chauffage", sh_dhw: "ECS", sh_dhwc: "ECS · circ.", sh_cool: "Froid",
+    sugg_head: "Suggestion",
+    tab_schema: "Schéma", tab_opt: "Optimisation", loading: "Chargement de l'historique…", refresh: "Actualiser",
+    updated: "Mis à jour à {t}", d: "{n} j",
+    curve_title: "Loi d'eau", curve_sub: "Température de départ selon l'extérieur, compresseur en chauffage (moyennes horaires)",
+    cur_curve: "Courbe actuelle", sug_curve: "Courbe suggérée", measured: "Mesures", x_out: "Température extérieure (°C)", y_sup: "Départ (°C)",
+    slope: "la pente", shift: "le décalage", slope_n: "pente", shift_n: "décalage",
+    st_ok: "Réglage adapté : ne change rien.", st_wait: "Dernier réglage il y a {d} j. Attends encore {r} j que le plancher se stabilise.",
+    st_wait0: "Courbe modifiée aujourd'hui. Attends {r} j que le plancher se stabilise.",
+    st_insufficient: "Pas assez de données de chauffage depuis le dernier réglage ({h} h sur 48 nécessaires).",
+    st_change: "Passer {param} de {from} à {to}", st_noentity: "Entités pente / décalage introuvables : suggestion impossible.",
+    gain: "Gain estimé ≈ {g} % de COP, soit ≈ {k} kWh/mois", comfort: "Plus de confort, ≈ {k} kWh/mois en plus",
+    conf: "Confiance {c}", conf_high: "élevée", conf_med: "moyenne", conf_low: "faible",
+    apply: "Appliquer", confirm_q: "Modifier {param} de ta PAC de {from} à {to} via ViCare ?", cancel: "Annuler", confirm: "Confirmer",
+    applied: "Réglage envoyé. Prochaine suggestion dans 4 jours.", apply_err: "Échec : {e}",
+    r_warm_mild: "Pièce {d} K au-dessus de la consigne par temps doux ({t} °C)", r_cool_mild: "Pièce {d} K sous la consigne par temps doux ({t} °C)",
+    r_warm_cold: "Pièce {d} K au-dessus de la consigne par temps froid ({t} °C)", r_cool_cold: "Pièce {d} K sous la consigne par temps froid ({t} °C)",
+    r_ok: "Ambiance à ±0,3 K de la consigne", r_short: "Cycles courts par temps doux : {m} min en moyenne, {s} démarrages/jour",
+    r_long: "Compresseur {h} h/jour par temps froid", r_spread: "Écart de températures extérieures trop faible pour juger la pente",
+    r_one: "Un seul réglage à la fois, puis 4 à 5 jours d'observation.", since: "Analyse depuis le {d} · {h} h de chauffage",
+    sig_title: "Signature énergétique", sig_sub: "Électricité de chauffage par jour selon la température extérieure moyenne",
+    y_kwh_day: "kWh/jour", sig_stats: "{s} kWh par °C en moins · arrêt du chauffage vers {t} °C",
+    cop_title: "COP selon la température extérieure", cop_sub: "COP journalier : chaleur produite / électricité consommée",
+    y_cop: "COP", cop_stats: "COP moyen {c} sur {d} jours · {g} par °C", cop_calc: "chaleur calculée débit × ΔT",
+    cyc_title: "Démarrages et cycles", starts_day: "Démarrages par jour", cycle_min: "Durée moyenne d'un cycle (min)",
+    cyc_stats: "{s} démarrages/jour · cycles de {m} min · {h} h de marche/jour", cyc_warn: "Cycles courts : moins de 20 min en moyenne",
+    sol_title: "PAC et solaire", sol_sub: "Profil horaire moyen sur la période", pac: "PAC", pv: "Production PV", dhw_h: "Chauffe ECS",
+    x_hour: "Heure", y_w: "Puissance moyenne (W)", sol_stats: "{c} % de l'électricité PAC consommée pendant la production PV (borne haute)",
+    sol_tip: "ECS chauffée surtout vers {h} h ; pic PV moyen {a} h–{b} h : programmer l'ECS sur ce créneau (≈ {k} kWh/jour).",
+    sol_ok: "L'ECS chauffe déjà pendant le pic solaire.",
+    mon_title: "Bilan mensuel", mon_sub: "Électricité PAC par usage · coût au prix actuel ({p}/kWh)",
+    heating: "Chauffage", dhw: "ECS", cooling: "Froid", total: "Total", kwh_dju: "kWh/DJU", y_kwh: "kWh",
+    nodata: "Pas de statistiques pour : {e}", nodata_short: "Pas assez de données sur la période",
+    days: "jours", day: "jour", h: "h",
+  },
+  en: {
+    default_title: "Heat pump", aria: "Heat pump diagram",
+    b_frost: "Frost protection", b_cond: "Condensation guard", b_otc: "DHW one-time charge", xp_title: "Show refrigerant circuit data",
+    k_elec: "Electric", k_inv: "Inverter", k_th: "Thermal", k_cop: "Live COP", k_today: "Today", k_comp: "Compressor",
+    xp_head: "Refrigerant circuit", x_sh: "Superheat", x_sc: "Subcooling", x_te: "Evap. temp.", x_tc: "Cond. temp.",
+    prep: "Preparing", dhw_circ: "DHW · circulation",
+    vm_heating: "Heating mode", vm_cooling: "Cooling mode", vm_heatingCooling: "Heating + cooling", vm_standby: "Standby",
+    fan_mod: "Modulation {m}%", fan_on: "Fan running", fan_off: "Fan stopped",
+    target: "target {t} °C", setpoint: "Setpoint {t} °C", dhw_mode_l: "DHW · {m}",
+    comp_on: "Compressor running", comp_off: "Compressor off",
+    th_calc: "flow × ΔT", th_tank: "to tank", th_cool: "floor cooling", th_floor: "to floor",
+    s_heat: "Heat", s_dhw: "DHW", s_cool: "Cool", starts_s: "{n} starts", h_per: "{v} h/start",
+    tag_suc: "SUCTION", tag_dis: "DISCHARGE", tag_liq: "LIQUID LINE", tag_exp: "AFTER EXPANSION",
+    l_bp: "LP", l_hp: "HP", l_tevap: "Evap.", l_tcond: "Cond.", l_asp: "Suction", l_dis: "Discharge", l_sh: "SH", l_sr: "SC",
+    below_air: "{d} K below outdoor air", below_ret: "{d} K below water return",
+    sh_calc: "calc. {v} K", sh_calced: "calculated", sh_low: "low · liquid floodback risk", sh_ok: "normal (2–10 K)", sh_high: "high · low refrigerant charge?",
+    sc_out: "condenser outlet", sc_calc: "Cond. − liquid {v} °C",
+    sat_at: "saturation at {p} bar", te_liq: "≈ evap. liquid · LP ≈ {p} bar", tc_sc: "liquid + SC · HP ≈ {p} bar",
+    m_out: "Out", m_sup: "Flow", m_dhw: "Tank", m_pow: "Elec.", sh_heat: "Heating", sh_dhw: "DHW", sh_dhwc: "DHW · circ.", sh_cool: "Cooling",
+    sugg_head: "Recommendation",
+    tab_schema: "Diagram", tab_opt: "Optimization", loading: "Loading history…", refresh: "Refresh",
+    updated: "Updated at {t}", d: "{n} d",
+    curve_title: "Heating curve", curve_sub: "Flow temperature vs outdoor temperature while heating (hourly means)",
+    cur_curve: "Current curve", sug_curve: "Suggested curve", measured: "Measured", x_out: "Outdoor temperature (°C)", y_sup: "Flow (°C)",
+    slope: "the slope", shift: "the shift", slope_n: "slope", shift_n: "shift",
+    st_ok: "Setting is fine: leave it as is.", st_wait: "Last change {d} days ago. Wait {r} more days for the floor to settle.",
+    st_wait0: "Curve changed today. Wait {r} days for the floor to settle.",
+    st_insufficient: "Not enough heating data since the last change ({h} h of the 48 needed).",
+    st_change: "Change {param} from {from} to {to}", st_noentity: "Heating curve slope / shift entities not found: no recommendation.",
+    gain: "Estimated gain ≈ {g}% COP, about {k} kWh/month", comfort: "More comfort, about {k} kWh/month extra",
+    conf: "{c} confidence", conf_high: "High", conf_med: "Medium", conf_low: "Low",
+    apply: "Apply", confirm_q: "Change your heat pump's {param_n} from {from} to {to} via ViCare?", cancel: "Cancel", confirm: "Confirm",
+    applied: "Setting sent. Next recommendation in 4 days.", apply_err: "Failed: {e}",
+    r_warm_mild: "Room {d} K above setpoint in mild weather ({t} °C)", r_cool_mild: "Room {d} K below setpoint in mild weather ({t} °C)",
+    r_warm_cold: "Room {d} K above setpoint in cold weather ({t} °C)", r_cool_cold: "Room {d} K below setpoint in cold weather ({t} °C)",
+    r_ok: "Room within ±0.3 K of setpoint", r_short: "Short cycles in mild weather: {m} min on average, {s} starts/day",
+    r_long: "Compressor running {h} h/day in cold weather", r_spread: "Outdoor temperature range too narrow to judge the slope",
+    r_one: "One change at a time, then 4–5 days of observation.", since: "Analysis since {d} · {h} h of heating",
+    sig_title: "Energy signature", sig_sub: "Daily heating electricity vs average outdoor temperature",
+    y_kwh_day: "kWh/day", sig_stats: "{s} kWh per °C colder · heating stops around {t} °C",
+    cop_title: "COP vs outdoor temperature", cop_sub: "Daily COP: heat produced / electricity used",
+    y_cop: "COP", cop_stats: "Average COP {c} over {d} days · {g} per °C", cop_calc: "heat computed from flow × ΔT",
+    cyc_title: "Starts and cycles", starts_day: "Starts per day", cycle_min: "Average cycle length (min)",
+    cyc_stats: "{s} starts/day · {m} min cycles · {h} h runtime/day", cyc_warn: "Short cycling: under 20 min on average",
+    sol_title: "Heat pump and solar", sol_sub: "Average hourly profile over the period", pac: "Heat pump", pv: "PV production", dhw_h: "DHW heating",
+    x_hour: "Hour", y_w: "Average power (W)", sol_stats: "{c}% of heat pump electricity used during PV production (upper bound)",
+    sol_tip: "DHW mostly heated around {h}:00; average PV peak {a}:00–{b}:00: schedule DHW in that window (≈ {k} kWh/day).",
+    sol_ok: "DHW already heats during the solar peak.",
+    mon_title: "Monthly summary", mon_sub: "Heat pump electricity by use · cost at current price ({p}/kWh)",
+    heating: "Heating", dhw: "DHW", cooling: "Cooling", total: "Total", kwh_dju: "kWh/HDD", y_kwh: "kWh",
+    nodata: "No statistics for: {e}", nodata_short: "Not enough data for this period",
+    days: "days", day: "day", h: "h",
+  },
+};
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Optimisation : calculs                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+const VC_SERIES = { heating: "#d95926", dhw: "#3987e5", cooling: "#199e70", pv: "#9085e9", neutral: "#c3c2b7" };
+
+// Courbe de chauffe Viessmann : départ = consigne + décalage − pente × DAR × (1,4347 + 0,021 DAR + 247,9e-6 DAR²), DAR = ext − consigne
+function vcCurveG(tOut, room) { const d = tOut - room; return d * (1.4347 + 0.021 * d + 247.9e-6 * d * d); }
+function vcCurve(tOut, slope, shift, room) { return room + shift - slope * vcCurveG(tOut, room); }
+
+function vcLinReg(pts) {
+  const n = pts.length;
+  if (n < 3) return null;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const [x, y] of pts) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+  const den = n * sxx - sx * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const b = (n * sxy - sx * sy) / den, a = (sy - b * sx) / n;
+  return { a, b, f: (x) => a + b * x };
+}
+function vcQuantile(arr, q) {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  const i = (s.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
+  return s[lo] + (s[hi] - s[lo]) * (i - lo);
+}
+const vcMean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+const vcTs = (v) => (typeof v === "number" ? (v < 1e11 ? v * 1000 : v) : new Date(v).getTime());
+
+function vcTicks(min, max, n = 5) {
+  if (min == null || max == null || !isFinite(min) || !isFinite(max)) { min = 0; max = 1; }
+  if (min === max) { min -= 1; max += 1; }
+  const step0 = (max - min) / n, mag = Math.pow(10, Math.floor(Math.log10(step0))), err = step0 / mag;
+  const step = (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1) * mag;
+  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toFixed(10));
+  return { lo, hi, ticks, step };
+}
+
+/* Graphique SVG générique : axes, grille, couches */
+function vcPlot(o) {
+  const W = o.w || 520, H = o.h || 250, m = { l: 48, r: 14, t: 12, b: 40 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const cats = o.x.cats;
+  let xt = cats ? null : vcTicks(o.x.min, o.x.max, Math.max(2, Math.min(o.x.n || 6, Math.floor(pw / 48))));
+  if (xt && o.x.exact) xt = { lo: o.x.min, hi: o.x.max, step: xt.step, ticks: xt.ticks.filter((v) => v >= o.x.min && v <= o.x.max) };
+  const yt = vcTicks(o.y.min, o.y.max, o.y.n || 5);
+  const sx = cats ? (i) => m.l + ((i + 0.5) * pw) / cats.length : (v) => m.l + ((v - xt.lo) / (xt.hi - xt.lo)) * pw;
+  const sy = (v) => m.t + ph - ((v - yt.lo) / (yt.hi - yt.lo)) * ph;
+  const fy = o.y.fmt || ((v) => String(v));
+  let g = "";
+  for (const t of yt.ticks) g += `<line class="gl" x1="${m.l}" x2="${m.l + pw}" y1="${sy(t)}" y2="${sy(t)}"/><text class="tk" x="${m.l - 7}" y="${sy(t) + 4}" text-anchor="end">${fy(t)}</text>`;
+  if (cats) {
+    const every = Math.max(1, Math.ceil(cats.length / Math.max(2, Math.min(o.x.maxLabels || 10, Math.floor(pw / (o.x.labelW || 46))))));
+    cats.forEach((c, i) => { if (i % every === 0 || (i === cats.length - 1 && i % every >= every / 2)) g += `<text class="tk" x="${sx(i)}" y="${m.t + ph + 17}" text-anchor="middle">${c}</text>`; });
+  } else {
+    const fx = o.x.fmt || ((v) => String(v));
+    for (const t of xt.ticks) g += `<line class="gl gx" x1="${sx(t)}" x2="${sx(t)}" y1="${m.t}" y2="${m.t + ph}"/><text class="tk" x="${sx(t)}" y="${m.t + ph + 17}" text-anchor="middle">${fx(t)}</text>`;
+  }
+  g += `<line class="ax" x1="${m.l}" x2="${m.l + pw}" y1="${m.t + ph}" y2="${m.t + ph}"/>`;
+  if (o.x.label) g += `<text class="al" x="${m.l + pw / 2}" y="${H - 4}" text-anchor="middle">${o.x.label}</text>`;
+  if (o.y.label) g += `<text class="al" x="12" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 12 ${m.t + ph / 2})">${o.y.label}</text>`;
+  const ctx = { sx, sy, m, pw, ph, bw: cats ? pw / cats.length : 0, y0: sy(Math.max(yt.lo, Math.min(0, yt.hi))), xt, yt };
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"${o.aria ? ` aria-label="${o.aria}"` : ""}><g>${g}</g>${o.layers(ctx)}</svg>`;
+}
+const vcPath = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join("");
+const vcEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function vcBar(x, y, w, h, color, tip, roundTop = true) {
+  if (h <= 0.5) return "";
+  const r = Math.min(4, w / 2, h);
+  const d = roundTop
+    ? `M${x} ${y + h} V${y + r} Q${x} ${y} ${x + r} ${y} H${x + w - r} Q${x + w} ${y} ${x + w} ${y + r} V${y + h} Z`
+    : `M${x} ${y + h} V${y} H${x + w} V${y + h} Z`;
+  return `<path d="${d}" fill="${color}"${tip ? ` data-tip="${vcEsc(tip)}"` : ""}/>`;
+}
+
+const VC_OPT_CSS = `
+.tabs{display:inline-flex;gap:2px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:999px;padding:3px}
+.tabs button{font:600 12.5px inherit;font-family:inherit;color:#9aa3ad;background:transparent;border:0;border-radius:999px;padding:5px 12px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:rgba(255,255,255,.12);color:#e6e9ee}
+.tabs button:focus-visible{outline:2px solid #c9b3ff;outline-offset:1px}
+.hname{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#v_opt{display:none;padding:6px 14px 16px;position:relative;container-type:inline-size}
+.opt #v_opt{display:block}.opt #v_schema{display:none}
+.obar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:4px 2px 12px}
+.seg{display:inline-flex;border:1px solid rgba(255,255,255,.1);border-radius:999px;overflow:hidden}
+.seg button{font:500 12px inherit;font-family:inherit;color:#9aa3ad;background:transparent;border:0;padding:5px 11px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:rgba(255,255,255,.12);color:#e6e9ee}
+.obtn{font:500 12px inherit;font-family:inherit;color:#c9d1da;background:transparent;border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:5px 11px;cursor:pointer}
+.omuted{font-size:12px;color:#7f8994}
+.ogrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.opanel{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:14px 14px 10px;min-width:0}
+.opanel.wide{grid-column:1/-1}
+.ot{font-size:14.5px;font-weight:600;margin:0}.os{font-size:12px;color:#9aa3ad;margin:2px 0 8px}
+.ostat{font-size:12.5px;color:#c9d1da;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.ostat.warn{color:#ffcf70}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#c9d1da;margin:0 0 4px}
+.leg span{display:inline-flex;align-items:center;gap:6px}
+.leg i{display:inline-block;width:12px;height:12px;border-radius:3px}
+.leg i.ln{height:3px;border-radius:2px}.leg i.dash{height:0;border-top:3px dashed;width:14px;background:none!important}
+.leg i.dot{border-radius:50%;width:9px;height:9px}
+.chart{width:100%;height:auto;display:block;overflow:visible}
+.chart text{paint-order:normal;stroke:none}
+.chart .gl{stroke:rgba(255,255,255,.07);stroke-width:1}.chart .gx{stroke:rgba(255,255,255,.04)}
+.chart .ax{stroke:rgba(255,255,255,.22);stroke-width:1}
+.chart .tk{fill:#8b95a0;font-size:11.5px}.chart .al{fill:#9aa3ad;font-size:11.5px}
+.chart [data-tip]{cursor:default}
+.chart .hit{fill:transparent}
+.chart .hit:hover+.dotv,.chart .hit:hover{stroke:#fff}
+.chart .dotv{stroke:#17191d;stroke-width:2}
+.chart .col:hover{fill:rgba(255,255,255,.05)}
+.osug{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;align-items:start}
+.sugbox{background:rgba(201,179,255,.06);border:1px solid rgba(201,179,255,.2);border-radius:12px;padding:12px 14px}
+.sugh{font-size:11.5px;letter-spacing:.8px;text-transform:uppercase;color:#c9b3ff;margin-bottom:6px}
+.sugv{font-size:18px;font-weight:600;line-height:1.3}
+.sugv.ok{color:#6fdc8c}.sugv.wait{color:#ffcf70}
+.sugg{font-size:13px;color:#c9d1da;margin-top:6px}
+.sugr{margin:10px 0 0;padding-left:18px;font-size:12.5px;color:#aeb7c1;display:grid;gap:3px}
+.sugc{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.cbadge{font-size:11.5px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.06);color:#c9d1da}
+.abtn{font:600 13px inherit;font-family:inherit;border-radius:9px;padding:8px 14px;cursor:pointer;border:1px solid rgba(201,179,255,.5);background:rgba(201,179,255,.16);color:#efe7ff}
+.abtn.sec{background:transparent;border-color:rgba(255,255,255,.18);color:#c9d1da}
+.abtn:disabled{opacity:.45;cursor:not-allowed}
+.abtn:focus-visible,.obtn:focus-visible,.seg button:focus-visible{outline:2px solid #c9b3ff;outline-offset:2px}
+.cfm{margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(255,207,112,.08);border:1px solid rgba(255,207,112,.3);font-size:13px}
+.cfm .sugc{margin-top:8px}
+.omsg{font-size:12.5px;margin-top:8px}.omsg.ok{color:#6fdc8c}.omsg.err{color:#ff7a6b}
+.onote{font-size:12px;color:#7f8994;padding:18px 4px;text-align:center}
+.cur{font-size:12.5px;color:#9aa3ad;margin-top:8px}
+.vtip{position:absolute;pointer-events:none;background:#0d0f12;border:1px solid rgba(255,255,255,.14);color:#e6e9ee;font-size:12px;
+  padding:6px 9px;border-radius:8px;white-space:pre;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.4);display:none;line-height:1.4}
+.ostack{display:grid;gap:4px}
+.djurow{display:grid;font-size:11px;color:#8b95a0;text-align:center;margin:0 14px 0 48px;font-variant-numeric:tabular-nums}
+@container (max-width:720px){.ogrid{grid-template-columns:1fr}.osug{grid-template-columns:1fr}}
+@container (max-width:480px){.djurow,.djulab{display:none}.opanel{padding:12px 10px 8px}}
+`;
+
+/* Mélangé dans VitocalCard : chargement, analyse, rendu de l'onglet Optimisation */
+const VcOptMixin = {
+  _lang() { return vcLang(this._hass, this._config); },
+  _lbl(group, key) { const L = VC_LABELS[this._lang()] || VC_LABELS.fr; return (L[group] && L[group][key]) || VC_LABELS.fr[group][key] || key; },
+
+  _t(k, vars) {
+    const lang = vcLang(this._hass, this._config);
+    let s = (VC_I18N[lang] && VC_I18N[lang][k]) || VC_I18N.fr[k] || k;
+    if (vars) for (const [a, b] of Object.entries(vars)) s = s.split(`{${a}}`).join(b);
+    return s;
+  },
+
+  _optInit() {
+    const r = this.shadowRoot;
+    let tab = "schema";
+    try { tab = localStorage.getItem("vitocal-card-tab") || "schema"; } catch (e) { /* ignore */ }
+    if (this._config.show_optimization === false) tab = "schema";
+    this._tab = tab;
+    this._optDays = Number(this._config.optimization_days) || 30;
+    r.getElementById("tabs").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-tab]");
+      if (!b) return;
+      this._setTab(b.dataset.tab);
+    });
+    const opt = r.getElementById("v_opt");
+    opt.addEventListener("click", (ev) => {
+      const p = ev.target.closest("[data-days]");
+      if (p) { this._optDays = Number(p.dataset.days); this._optLoad(true); return; }
+      if (ev.target.closest("#o_refresh")) { this._optLoad(true); return; }
+      if (ev.target.closest("#o_apply")) { this._optConfirm = true; this._optRender(); return; }
+      if (ev.target.closest("#o_cancel")) { this._optConfirm = false; this._optRender(); return; }
+      if (ev.target.closest("#o_confirm")) { this._optApply(); return; }
+    });
+    const tip = r.getElementById("vtip");
+    opt.addEventListener("pointermove", (ev) => {
+      const el = ev.target.closest && ev.target.closest("[data-tip]");
+      if (!el) { tip.style.display = "none"; return; }
+      tip.textContent = el.getAttribute("data-tip");
+      tip.style.display = "block";
+      const box = opt.getBoundingClientRect();
+      let x = ev.clientX - box.left + 14, y = ev.clientY - box.top + 14;
+      const tw = tip.offsetWidth, th = tip.offsetHeight;
+      if (x + tw > box.width - 4) x = ev.clientX - box.left - tw - 12;
+      if (y + th > box.height - 4) y = ev.clientY - box.top - th - 12;
+      tip.style.left = `${Math.max(4, x)}px`; tip.style.top = `${Math.max(4, y)}px`;
+    });
+    opt.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => {
+        const w = r.getElementById("o_body").clientWidth;
+        if (this._optData && this._tab === "opt" && w && Math.abs(w - (this._optCW || 0)) > 40) this._optRender();
+      }).observe(r.getElementById("o_body"));
+    }
+    this._applyTab();
+  },
+
+  _setTab(tab) {
+    this._tab = tab;
+    try { localStorage.setItem("vitocal-card-tab", tab); } catch (e) { /* ignore */ }
+    this._applyTab();
+  },
+
+  _applyTab() {
+    const r = this.shadowRoot;
+    const card = r.querySelector("ha-card");
+    const isOpt = this._tab === "opt" && this._config.show_optimization !== false;
+    card.classList.toggle("opt", isOpt);
+    r.getElementById("tabs").style.display = this._config.show_optimization === false ? "none" : "";
+    r.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === (isOpt ? "opt" : "schema"))));
+    r.getElementById("tab_s").textContent = this._t("tab_schema");
+    r.getElementById("tab_o").textContent = this._t("tab_opt");
+    if (isOpt) {
+      const stale = !this._optData || Date.now() - this._optData.at > 30 * 60 * 1000;
+      if (stale && !this._optLoading) this._optLoad(false);
+      else this._optRender();
+    }
+  },
+
+  async _optLoad(force) {
+    if (this._optLoading) return;
+    this._optLoading = true;
+    this._optMsg = null; this._optConfirm = false;
+    this._optRender();
+    try {
+      this._optData = await this._optFetch();
+      this._optData.analysis = this._optAnalyze(this._optData);
+    } catch (e) {
+      this._optData = { at: Date.now(), error: String((e && e.message) || e) };
+    }
+    this._optLoading = false;
+    this._optRender();
+  },
+
+  async _optFetch() {
+    const hass = this._hass, days = this._optDays;
+    const now = new Date();
+    const start = new Date(now.getTime() - days * 86400000);
+    const yearStart = new Date(now.getFullYear() - 1, now.getMonth(), 1);
+    const id = (k) => this._eid(k);
+    const hourlyKeys = ["outside_temp", "supply_temp", "return_temp", "room_temp", "power", "thermal_power", "pv_power", "flow"];
+    const dailyKeys = ["outside_temp", "energy_heating_today", "energy_dhw_today", "energy_cooling_today", "energy_today", "compressor_hours", "compressor_starts"];
+    const monthKeys = ["energy_heating_today", "energy_dhw_today", "energy_cooling_today", "energy_today"];
+    const ids = (keys) => [...new Set(keys.map(id).filter(Boolean))];
+    const units = { energy: "kWh", power: "W", temperature: "°C" };
+    const call = (msg) => hass.callWS(msg);
+    const allIds = ids([...hourlyKeys, ...dailyKeys]);
+    const [meta, hourly, daily, monthly, yearDaily, hist] = await Promise.all([
+      call({ type: "recorder/get_statistics_metadata", statistic_ids: allIds }).catch(() => []),
+      call({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: now.toISOString(), statistic_ids: ids(hourlyKeys), period: "hour", types: ["mean"], units }),
+      call({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: now.toISOString(), statistic_ids: ids(dailyKeys), period: "day", types: ["mean", "change"], units }),
+      call({ type: "recorder/statistics_during_period", start_time: yearStart.toISOString(), end_time: now.toISOString(), statistic_ids: ids(monthKeys), period: "month", types: ["change"], units }),
+      id("outside_temp") ? call({ type: "recorder/statistics_during_period", start_time: yearStart.toISOString(), end_time: now.toISOString(), statistic_ids: [id("outside_temp")], period: "day", types: ["mean"], units }) : {},
+      ids(["heating_curve_slope", "heating_curve_shift"]).length
+        ? call({ type: "history/history_during_period", start_time: new Date(now.getTime() - 120 * 86400000).toISOString(), end_time: now.toISOString(), entity_ids: ids(["heating_curve_slope", "heating_curve_shift"]), minimal_response: true, no_attributes: true, significant_changes_only: false }).catch(() => ({}))
+        : {},
+    ]);
+    const metaUnit = {};
+    for (const mm of meta || []) metaUnit[mm.statistic_id] = mm.statistics_unit_of_measurement;
+    return { at: Date.now(), days, start: start.getTime(), hourly, daily, monthly, yearDaily, hist, metaUnit };
+  },
+
+  /* indexe des séries statistiques par horodatage */
+  _optSeries(block, key, field) {
+    const sid = this._eid(key);
+    const out = new Map();
+    if (!sid || !block || !block[sid]) return out;
+    for (const row of block[sid]) {
+      const v = row[field];
+      if (v != null && isFinite(v)) out.set(vcTs(row.start), v);
+    }
+    return out;
+  },
+
+  _optAnalyze(D) {
+    const cfg = this._config, A = { missing: [] };
+    const H = (k) => this._optSeries(D.hourly, k, "mean");
+    const out = H("outside_temp"), sup = H("supply_temp"), ret = H("return_temp"), room = H("room_temp");
+    const pw = H("power"), pv = H("pv_power"), flow = H("flow");
+    let th = H("thermal_power");
+    const thUnit = D.metaUnit[this._eid("thermal_power")];
+    const thIsW = ["W", "kW", "MW"].includes(thUnit); // converti en W par HA
+    const dhwThr = Number(cfg.dhw_threshold) || 40;
+    for (const [k, s] of [["outside_temp", out], ["supply_temp", sup], ["power", pw]]) if (!s.size && this._eid(k)) A.missing.push(this._eid(k));
+
+    // ---- réglages actuels de la courbe ----
+    const slopeId = this._eid("heating_curve_slope"), shiftId = this._eid("heating_curve_shift");
+    const slope = this._n("heating_curve_slope"), shift = this._n("heating_curve_shift");
+    const climate = this._st("climate");
+    const setp = this._n("normal_temp") ?? (climate ? Number(climate.attributes.temperature) : 21) ?? 21;
+    A.curve = { slope, shift, setp, slopeId, shiftId };
+    if (slopeId) { const a = this._st("heating_curve_slope").attributes; A.curve.slopeStep = Number(a.step) || 0.1; A.curve.slopeMin = a.min ?? 0.2; A.curve.slopeMax = a.max ?? 3.5; }
+    if (shiftId) { const a = this._st("heating_curve_shift").attributes; A.curve.shiftStep = Number(a.step) || 1; A.curve.shiftMin = a.min ?? -13; A.curve.shiftMax = a.max ?? 40; }
+
+    // ---- date du dernier changement de courbe (historique) ----
+    let lastChange = null;
+    for (const eid of [slopeId, shiftId]) {
+      const rows = (D.hist && D.hist[eid]) || [];
+      let prev = null;
+      for (const r of rows) {
+        const v = r.s ?? r.state, t = vcTs(r.lu ?? r.last_updated ?? r.last_changed);
+        if (v == null || v === "unavailable" || v === "unknown") continue;
+        if (prev != null && v !== prev) lastChange = Math.max(lastChange || 0, t);
+        prev = v;
+      }
+    }
+    A.lastChange = lastChange;
+    const from = Math.max(D.start, lastChange ? lastChange + 12 * 3600000 : 0);
+    A.from = from;
+
+    // ---- heures de chauffage (hors ECS) ----
+    const heatPts = [], devPts = [];
+    let heatHours = 0;
+    for (const [t, to] of out) {
+      const s = sup.get(t), p = pw.get(t);
+      if (s != null && p != null && p > 250 && s < dhwThr && to < 16 && s > to + 3) {
+        heatPts.push({ t, x: to, y: s, after: t >= from });
+        if (t >= from) heatHours++;
+      }
+      const rm = room.get(t);
+      if (rm != null && t >= from && to < 15) devPts.push([to, rm - setp]);
+    }
+    A.heatPts = heatPts; A.heatHours = heatHours;
+
+    // ---- journalier ----
+    const Dm = (k, f) => this._optSeries(D.daily, k, f);
+    const dOut = Dm("outside_temp", "mean");
+    let dHeat = Dm("energy_heating_today", "change");
+    A.sigSrc = "heating";
+    if (!dHeat.size) { dHeat = Dm("energy_today", "change"); A.sigSrc = "total"; }
+    const dDhw = Dm("energy_dhw_today", "change"), dHrs = Dm("compressor_hours", "change"), dSt = Dm("compressor_starts", "change");
+    const dayKeys = [...new Set([...dOut.keys(), ...dHeat.keys(), ...dSt.keys()])].sort((a, b) => a - b);
+    // jour en cours exclu (incomplet)
+    const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+    const fullDays = dayKeys.filter((t) => t < today0.getTime());
+
+    // signature
+    A.sig = fullDays.filter((t) => dOut.has(t) && dHeat.has(t)).map((t) => ({ t, x: dOut.get(t), y: Math.max(0, dHeat.get(t)) }));
+    const sigFit = A.sig.filter((p) => p.x < 15 && p.y > 0.3).map((p) => [p.x, p.y]);
+    A.sigReg = sigFit.length >= 5 ? vcLinReg(sigFit) : null;
+
+    // cycles
+    A.cyc = fullDays.filter((t) => dSt.has(t)).map((t) => {
+      const st = Math.max(0, dSt.get(t)), hr = dHrs.has(t) ? Math.max(0, dHrs.get(t)) : null;
+      return { t, starts: st, hours: hr, cycle: hr != null && st > 0 ? (hr * 60) / st : null, out: dOut.get(t) };
+    });
+
+    // COP journalier depuis l'horaire
+    const byDay = new Map();
+    let thCalc = false;
+    for (const [t, p] of pw) {
+      const d0 = new Date(t); d0.setHours(0, 0, 0, 0);
+      const k = d0.getTime();
+      if (k >= today0.getTime()) continue;
+      const e = byDay.get(k) || { el: 0, th: 0, n: 0 };
+      e.el += p / 1000;
+      let tv = th.get(t);
+      if (tv != null) tv = thIsW ? tv / 1000 : tv;
+      if ((tv == null || tv <= 0) && p > 250) {
+        const f = flow.get(t), s = sup.get(t), r = ret.get(t);
+        if (f != null && s != null && r != null && f > 0) { tv = f * 1.163 * Math.abs(s - r); thCalc = true; }
+      }
+      if (tv != null && tv > 0) e.th += tv;
+      e.n++;
+      byDay.set(k, e);
+    }
+    A.copCalc = thCalc;
+    A.cop = [...byDay.entries()].filter(([k, e]) => e.el > 1 && e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: clamp(e.th / e.el, 0, 9) }));
+    A.copReg = A.cop.length >= 5 ? vcLinReg(A.cop.map((p) => [p.x, p.y])) : null;
+
+    // profil horaire PAC / PV
+    const prof = Array.from({ length: 24 }, () => ({ pac: [], pv: [], dhw: 0 }));
+    let both = 0, pacTot = 0;
+    for (const [t, p] of pw) {
+      const h = new Date(t).getHours();
+      prof[h].pac.push(p);
+      const v = pv.get(t);
+      if (v != null) { prof[h].pv.push(Math.max(0, v)); both += Math.min(p, Math.max(0, v)); }
+      pacTot += p;
+      const s = sup.get(t);
+      if (s != null && s >= dhwThr && p > 250) prof[h].dhw++;
+    }
+    A.prof = prof.map((x) => ({ pac: vcMean(x.pac), pv: vcMean(x.pv), dhw: x.dhw }));
+    A.hasPv = pv.size > 0;
+    A.solarShare = A.hasPv && pacTot > 0 ? (both / pacTot) * 100 : null;
+    if (A.hasPv) {
+      let best = -1, bi = 0;
+      for (let h = 0; h <= 21; h++) { const s = (A.prof[h].pv || 0) + (A.prof[h + 1].pv || 0) + (A.prof[h + 2].pv || 0); if (s > best) { best = s; bi = h; } }
+      A.pvPeak = [bi, bi + 3];
+      const dh = A.prof.map((x) => x.dhw);
+      const mx = Math.max(...dh);
+      A.dhwHour = mx > 0 ? dh.indexOf(mx) : null;
+      A.dhwPerDay = vcMean([...dDhw.values()].filter((v) => v > 0));
+    }
+
+    // bilan mensuel
+    const Mm = (k) => this._optSeries(D.monthly, k, "change");
+    const mH = Mm("energy_heating_today"), mD = Mm("energy_dhw_today"), mC = Mm("energy_cooling_today"), mT = Mm("energy_today");
+    const yOut = this._optSeries(D.yearDaily, "outside_temp", "mean");
+    const months = [...new Set([...mH.keys(), ...mD.keys(), ...mC.keys(), ...mT.keys()])].sort((a, b) => a - b).slice(-12);
+    const base = Number(cfg.hdd_base) || 17;
+    A.months = months.map((t) => {
+      const d = new Date(t);
+      let dju = 0;
+      for (const [k, v] of yOut) { const dd = new Date(k); if (dd.getFullYear() === d.getFullYear() && dd.getMonth() === d.getMonth()) dju += Math.max(0, base - v); }
+      const heat = Math.max(0, mH.get(t) || 0), dhw = Math.max(0, mD.get(t) || 0), cool = Math.max(0, mC.get(t) || 0);
+      const split = mH.size || mD.size;
+      return { t, heat: split ? heat : Math.max(0, mT.get(t) || 0), dhw, cool, dju, split };
+    });
+
+    // ---- moteur de suggestion ----
+    A.sug = this._optSuggest(A, devPts, fullDays.map((t) => ({ out: dOut.get(t), st: dSt.get(t), hr: dHrs.get(t), t })).filter((d) => d.out != null && d.t >= from));
+    return A;
+  },
+
+  _optSuggest(A, devPts, days) {
+    const c = A.curve, S = { reasons: [], status: "insufficient" };
+    if (c.slope == null || c.shift == null) { S.status = "noentity"; return S; }
+    const now = Date.now();
+    if (A.lastChange) {
+      const since = (now - A.lastChange) / 86400000;
+      S.since = since;
+      if (since < 4) { S.status = "wait"; S.waitDays = Math.ceil(4 - since); return S; }
+    }
+    if (A.heatHours < 48 || devPts.length < 48) { S.status = "insufficient"; return S; }
+    const outs = devPts.map((p) => p[0]);
+    const p10 = vcQuantile(outs, 0.1), p90 = vcQuantile(outs, 0.9);
+    const tMild = Math.min(12, Math.max(p90, 5)), tCold = Math.max(-12, Math.min(p10, 2));
+    const spread = p90 - p10;
+    const reg = vcLinReg(devPts);
+    const devMean = vcMean(devPts.map((p) => p[1]));
+    let devMild = devMean, devCold = devMean;
+    if (reg && spread >= 5) { devMild = reg.f(tMild); devCold = reg.f(tCold); }
+    S.devMild = devMild; S.devCold = devCold; S.tMild = tMild; S.tCold = tCold; S.spread = spread;
+    const f1 = (v) => this._f(Math.abs(v), 1);
+    const dz = 0.3;
+    if (Math.abs(devMild) >= dz) S.reasons.push(this._t(devMild > 0 ? "r_warm_mild" : "r_cool_mild", { d: f1(devMild), t: this._f(tMild, 0) }));
+    if (spread >= 5 && Math.abs(devCold) >= dz) S.reasons.push(this._t(devCold > 0 ? "r_warm_cold" : "r_cool_cold", { d: f1(devCold), t: this._f(tCold, 0) }));
+    if (spread < 5) S.reasons.push(this._t("r_spread"));
+
+    // cycles par temps doux / froid
+    const mild = days.filter((d) => d.out >= 7 && d.st != null && d.st > 0);
+    const cold = days.filter((d) => d.out <= 3 && d.hr != null);
+    const mStarts = vcMean(mild.map((d) => d.st));
+    const mH = mild.filter((d) => d.hr != null);
+    const mStH = mH.reduce((a, d) => a + d.st, 0);
+    const mCycle = mStH > 0 ? (mH.reduce((a, d) => a + d.hr, 0) * 60) / mStH : null;
+    const cRun = vcMean(cold.map((d) => d.hr));
+    const shortCyc = mild.length >= 3 && mCycle != null && mCycle < 25 && mStarts > 10;
+    const longRun = cold.length >= 2 && cRun != null && cRun > 21;
+    if (shortCyc) S.reasons.push(this._t("r_short", { m: this._f(mCycle, 0), s: this._f(mStarts, 0) }));
+    if (longRun) S.reasons.push(this._t("r_long", { h: this._f(cRun, 0) }));
+
+    // courbe cible : corrige le départ de K × écart d'ambiance (amorti)
+    const K = 1.5, R = c.setp;
+    let slope2 = c.slope, shift2 = c.shift;
+    if (spread >= 5) {
+      const g1 = vcCurveG(tMild, R), g2 = vcCurveG(tCold, R);
+      const s1 = vcCurve(tMild, c.slope, c.shift, R) - K * devMild;
+      const s2 = vcCurve(tCold, c.slope, c.shift, R) - K * devCold;
+      slope2 = (s1 - s2) / (g2 - g1);
+      shift2 = s1 - R + slope2 * g1;
+    } else shift2 = c.shift - K * devMean;
+    if (shortCyc && devMild > -0.2) shift2 = Math.min(shift2, c.shift - 1);
+    if (longRun && devCold < -dz) slope2 = Math.max(slope2, c.slope + c.slopeStep);
+
+    // un seul paramètre à la fois : celui qui change le plus le départ moyen
+    const tAvg = vcMean(A.heatPts.filter((p) => p.after).map((p) => p.x)) ?? 5;
+    const gA = vcCurveG(tAvg, R);
+    const effSlope = -(slope2 - c.slope) * gA, effShift = shift2 - c.shift;
+    const roundTo = (v, st) => Math.round(v / st) * st;
+    const okDead = Math.abs(devMild) < dz && Math.abs(devCold) < dz && !shortCyc && !longRun;
+    if (okDead) { S.status = "ok"; S.reasons.unshift(this._t("r_ok")); return this._optConfidence(S, A, spread); }
+    let param, to;
+    if (Math.abs(effSlope) > Math.abs(effShift)) {
+      param = "slope";
+      const d = clamp(roundTo(slope2 - c.slope, c.slopeStep), -c.slopeStep, c.slopeStep);
+      to = clamp(+(c.slope + d).toFixed(2), c.slopeMin, c.slopeMax);
+    } else {
+      param = "shift";
+      const d = clamp(roundTo(shift2 - c.shift, c.shiftStep), -2 * c.shiftStep, 2 * c.shiftStep);
+      to = clamp(+(c.shift + d).toFixed(1), c.shiftMin, c.shiftMax);
+    }
+    const fromV = param === "slope" ? c.slope : c.shift;
+    if (Math.abs(to - fromV) < 1e-6) { S.status = "ok"; return this._optConfidence(S, A, spread); }
+    S.status = "change"; S.param = param; S.from = fromV; S.to = to;
+    S.slope2 = param === "slope" ? to : c.slope; S.shift2 = param === "shift" ? to : c.shift;
+    // gain : variation moyenne du départ sur les heures de chauffage
+    const pts = A.heatPts.filter((p) => p.after);
+    const dS = vcMean(pts.map((p) => vcCurve(p.x, S.slope2, S.shift2, R) - vcCurve(p.x, c.slope, c.shift, R))) || 0;
+    S.dSupply = dS;
+    S.gainPct = -2.5 * dS;
+    const heatKwh = vcMean(A.sig.filter((p) => p.t >= A.from).map((p) => p.y));
+    S.kwhMonth = heatKwh != null ? (heatKwh * 30 * Math.abs(S.gainPct)) / 100 : null;
+    return this._optConfidence(S, A, spread);
+  },
+
+  _optConfidence(S, A, spread) {
+    const days = A.heatHours / 24;
+    S.conf = A.heatHours >= 240 && spread >= 6 ? "high" : A.heatHours >= 96 ? "med" : "low";
+    S.days = days;
+    return S;
+  },
+
+  async _optApply() {
+    const S = this._optData && this._optData.analysis && this._optData.analysis.sug;
+    if (!S || S.status !== "change") return;
+    const eid = S.param === "slope" ? this._eid("heating_curve_slope") : this._eid("heating_curve_shift");
+    this._optConfirm = false;
+    try {
+      await this._hass.callService("number", "set_value", { entity_id: eid, value: S.to });
+      this._optMsg = { ok: true, text: this._t("applied") };
+      this._optData.analysis.lastChange = Date.now();
+      this._optData.analysis.sug = { status: "wait", waitDays: 4, since: 0, reasons: [] };
+    } catch (e) {
+      this._optMsg = { ok: false, text: this._t("apply_err", { e: (e && e.message) || e }) };
+    }
+    this._optRender();
+  },
+
+  /* ---------------------------------- rendu ---------------------------------- */
+  _optRender() {
+    const el = this.shadowRoot && this.shadowRoot.getElementById("o_body");
+    if (!el) return;
+    const t = (k, v) => this._t(k, v);
+    const bar = this.shadowRoot.getElementById("o_bar");
+    const D = this._optData;
+    const time = D && D.at ? new Date(D.at).toLocaleTimeString(vcLang(this._hass, this._config), { hour: "2-digit", minute: "2-digit" }) : "";
+    bar.innerHTML = `
+      <div class="seg" role="group">${[14, 30, 90].map((n) => `<button data-days="${n}" aria-pressed="${this._optDays === n}">${t("d", { n })}</button>`).join("")}</div>
+      <div style="display:flex;gap:10px;align-items:center"><span class="omuted">${this._optLoading ? t("loading") : time ? t("updated", { t: time }) : ""}</span>
+      <button class="obtn" id="o_refresh">${t("refresh")}</button></div>`;
+    if (this._optLoading && !D) { el.innerHTML = `<div class="onote">${t("loading")}</div>`; return; }
+    if (!D) { el.innerHTML = ""; return; }
+    if (D.error) { el.innerHTML = `<div class="onote">${vcEsc(D.error)}</div>`; return; }
+    const A = D.analysis;
+    const cw = Math.max(280, el.clientWidth || 900);
+    this._optCW = cw;
+    const twoCols = cw > 720;
+    this._wWide = Math.round(cw - 30);
+    this._wHalf = Math.round(twoCols ? (cw - 12) / 2 - 30 : cw - 22);
+    this._wCurve = Math.round(twoCols ? (cw - 30) * 0.57 : cw - 22);
+    el.innerHTML = `
+      ${A.missing.length ? `<div class="onote" style="padding:4px 0 10px;text-align:left">${t("nodata", { e: A.missing.join(", ") })}</div>` : ""}
+      <div class="opanel wide">${this._optCurvePanel(A)}</div>
+      <div class="ogrid" style="margin-top:12px">
+        <div class="opanel">${this._optSigPanel(A)}</div>
+        <div class="opanel">${this._optCopPanel(A)}</div>
+        <div class="opanel">${this._optCycPanel(A)}</div>
+        <div class="opanel">${this._optSolPanel(A)}</div>
+        <div class="opanel wide">${this._optMonPanel(A)}</div>
+      </div>`;
+  },
+
+  _optCurvePanel(A) {
+    const t = (k, v) => this._t(k, v), c = A.curve, S = A.sug, f = (v, d = 1) => this._f(v, d);
+    const pts = A.heatPts;
+    let chart;
+    if (!pts.length || c.slope == null) chart = `<div class="onote">${t("nodata_short")}</div>`;
+    else {
+      const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+      const xmin = Math.min(-10, ...xs), xmax = Math.max(16, ...xs);
+      const cur = [], sug = [];
+      for (let x = xmin; x <= xmax + 0.01; x += 0.5) {
+        cur.push([x, vcCurve(x, c.slope, c.shift, c.setp)]);
+        if (S.status === "change") sug.push([x, vcCurve(x, S.slope2, S.shift2, c.setp)]);
+      }
+      const yv = [...ys, ...cur.map((p) => p[1]), ...sug.map((p) => p[1])];
+      chart = vcPlot({
+        w: this._wCurve || 620, h: 270, aria: t("curve_title"),
+        x: { min: xmin, max: xmax, label: t("x_out") },
+        y: { min: Math.min(...yv) - 1, max: Math.max(...yv) + 1, label: t("y_sup") },
+        layers: ({ sx, sy }) => {
+          let s = "";
+          const shown = pts.length > 700 ? pts.filter((_, i) => i % Math.ceil(pts.length / 700) === 0) : pts;
+          for (const p of shown) {
+            const d = new Date(p.t);
+            const tip = `${d.toLocaleDateString()} ${d.getHours()}h\n${t("x_out")}: ${f(p.x)}\n${t("y_sup")}: ${f(p.y)}`;
+            s += `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="3.2" fill="${VC_SERIES.heating}" opacity="${p.after ? 0.75 : 0.25}" data-tip="${vcEsc(tip)}"/>`;
+          }
+          s += `<path d="${vcPath(cur.map(([x, y]) => [sx(x), sy(y)]))}" fill="none" stroke="${VC_SERIES.neutral}" stroke-width="2.2"/>`;
+          if (sug.length) s += `<path d="${vcPath(sug.map(([x, y]) => [sx(x), sy(y)]))}" fill="none" stroke="${VC_SERIES.pv}" stroke-width="2.4" stroke-dasharray="7 5"/>`;
+          return s;
+        },
+      });
+    }
+    const legend = `<div class="leg"><span><i class="dot" style="background:${VC_SERIES.heating}"></i>${t("measured")}</span>
+      <span><i class="ln" style="background:${VC_SERIES.neutral}"></i>${t("cur_curve")} (${t("slope_n")} ${f(c.slope ?? 0, 1)} · ${t("shift_n")} ${f(c.shift ?? 0, 0)})</span>
+      ${S.status === "change" ? `<span><i class="dash" style="border-color:${VC_SERIES.pv}"></i>${t("sug_curve")}</span>` : ""}</div>`;
+
+    // boîte de suggestion
+    let head = "", cls = "", extra = "";
+    if (S.status === "noentity") { head = t("st_noentity"); cls = "wait"; }
+    else if (S.status === "wait") { head = (S.since || 0) < 1 ? t("st_wait0", { r: S.waitDays }) : t("st_wait", { d: this._f(S.since, 0), r: S.waitDays }); cls = "wait"; }
+    else if (S.status === "insufficient") { head = t("st_insufficient", { h: A.heatHours }); cls = "wait"; }
+    else if (S.status === "ok") { head = t("st_ok"); cls = "ok"; }
+    else {
+      const fmt = (v) => (S.param === "slope" ? this._f(v, 2).replace(/0$/, "") : this._f(v, 0));
+      head = t("st_change", { param: t(S.param), from: fmt(S.from), to: fmt(S.to) });
+      if (S.gainPct > 0) extra = `<div class="sugg">${t("gain", { g: this._f(S.gainPct, 1), k: S.kwhMonth != null ? this._f(S.kwhMonth, 0) : "—" })}</div>`;
+      else if (S.kwhMonth != null) extra = `<div class="sugg">${t("comfort", { k: this._f(S.kwhMonth, 0) })}</div>`;
+    }
+    const reasons = (S.reasons || []).map((r) => `<li>${vcEsc(r)}</li>`).join("");
+    const canApply = S.status === "change";
+    let actions = "";
+    if (canApply && !this._optConfirm) {
+      actions = `<div class="sugc"><button class="abtn" id="o_apply">${t("apply")}</button>${S.conf ? `<span class="cbadge">${t("conf", { c: t("conf_" + S.conf) })}</span>` : ""}</div>`;
+    } else if (canApply && this._optConfirm) {
+      const fmt = (v) => (S.param === "slope" ? this._f(v, 2).replace(/0$/, "") : this._f(v, 0));
+      actions = `<div class="cfm">${t("confirm_q", { param: t(S.param), param_n: t(S.param + "_n"), from: fmt(S.from), to: fmt(S.to) })}
+        <div class="sugc"><button class="abtn" id="o_confirm">${t("confirm")}</button><button class="abtn sec" id="o_cancel">${t("cancel")}</button></div></div>`;
+    } else if (S.conf && S.status === "ok") actions = `<div class="sugc"><span class="cbadge">${t("conf", { c: t("conf_" + S.conf) })}</span></div>`;
+    const msg = this._optMsg ? `<div class="omsg ${this._optMsg.ok ? "ok" : "err"}">${vcEsc(this._optMsg.text)}</div>` : "";
+    const since = A.from ? `<div class="cur">${t("since", { d: new Date(A.from).toLocaleDateString(vcLang(this._hass, this._config)), h: A.heatHours })}</div>` : "";
+    return `
+      <div class="ot">${t("curve_title")}</div><div class="os">${t("curve_sub")}</div>
+      <div class="osug">
+        <div>${legend}${chart}</div>
+        <div class="sugbox"><div class="sugh">${t("sugg_head")}</div>
+          <div class="sugv ${cls}">${vcEsc(head)}</div>${extra}
+          ${reasons ? `<ul class="sugr">${reasons}</ul>` : ""}
+          ${actions}${msg}
+          <div class="cur">${t("r_one")}</div>${since}
+        </div>
+      </div>`;
+  },
+
+  _optScatter(pts, reg, o) {
+    const f = (v, d = 1) => this._f(v, d);
+    if (pts.length < 3) return `<div class="onote">${this._t("nodata_short")}</div>`;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const xmin = Math.min(...xs), xmax = Math.max(...xs);
+    return vcPlot({
+      w: this._wHalf || 520, h: 240, aria: o.aria,
+      x: { min: xmin - 1, max: xmax + 1, label: this._t("x_out") },
+      y: { min: Math.min(o.y0 ?? Infinity, ...ys), max: Math.max(...ys) * 1.08, label: o.yLabel, fmt: o.yFmt },
+      layers: ({ sx, sy, xt }) => {
+        let s = "";
+        if (reg) {
+          const x1 = Math.max(xt.lo, o.regMin ?? xt.lo), x2 = Math.min(xt.hi, o.regMax ?? xt.hi);
+          s += `<path d="${vcPath([[sx(x1), sy(reg.f(x1))], [sx(x2), sy(reg.f(x2))]])}" stroke="${VC_SERIES.neutral}" stroke-width="2" stroke-dasharray="5 4" fill="none"/>`;
+        }
+        for (const p of pts) {
+          const tip = `${new Date(p.t).toLocaleDateString()}\n${this._t("x_out")}: ${f(p.x)}\n${o.yLabel}: ${f(p.y, o.dec ?? 1)}`;
+          s += `<circle class="dotv" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="5" fill="${o.color}"/>`;
+          s += `<circle class="hit" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="10" data-tip="${vcEsc(tip)}"/>`;
+        }
+        return s;
+      },
+    });
+  },
+
+  _optSigPanel(A) {
+    const t = (k, v) => this._t(k, v), reg = A.sigReg;
+    let stat = "";
+    if (reg && reg.b < 0) stat = `<div class="ostat">${t("sig_stats", { s: this._f(-reg.b, 2), t: this._f(clamp(-reg.a / reg.b, -20, 30), 0) })}</div>`;
+    const chart = this._optScatter(A.sig, reg && reg.b < 0 ? reg : null, { color: VC_SERIES.heating, yLabel: t("y_kwh_day"), y0: 0, aria: t("sig_title"), regMax: reg && reg.b < 0 ? -reg.a / reg.b : null });
+    return `<div class="ot">${t("sig_title")}</div><div class="os">${t("sig_sub")}</div>${chart}${stat}`;
+  },
+
+  _optCopPanel(A) {
+    const t = (k, v) => this._t(k, v);
+    const avg = vcMean(A.cop.map((p) => p.y));
+    const stat = A.cop.length >= 3 ? `<div class="ostat">${t("cop_stats", { c: this._f(avg, 1), d: A.cop.length, g: A.copReg ? `${A.copReg.b >= 0 ? "+" : ""}${this._f(A.copReg.b, 2)}` : "—" })}${A.copCalc ? ` · ${t("cop_calc")}` : ""}</div>` : "";
+    return `<div class="ot">${t("cop_title")}</div><div class="os">${t("cop_sub")}</div>${this._optScatter(A.cop, A.copReg, { color: VC_SERIES.heating, yLabel: t("y_cop"), y0: 0, aria: t("cop_title") })}${stat}`;
+  },
+
+  _optCycPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
+    const C = A.cyc.slice(-Math.min(A.cyc.length, this._optDays));
+    if (C.length < 2) return `<div class="ot">${t("cyc_title")}</div><div class="onote">${t("nodata_short")}</div>`;
+    const lang = vcLang(this._hass, this._config);
+    const cats = C.map((d) => new Date(d.t).toLocaleDateString(lang, { day: "numeric", month: "numeric" }));
+    const mk = (vals, color, ylab, dec) => vcPlot({
+      w: this._wHalf || 520, h: 150, aria: ylab,
+      x: { cats, maxLabels: 8 },
+      y: { min: 0, max: Math.max(1, ...vals.filter((v) => v != null)) * 1.1, label: "", n: 3 },
+      layers: ({ sx, sy, bw, y0, m, ph }) => C.map((d, i) => {
+        const v = vals[i];
+        const w = Math.max(2, bw - 2), x = sx(i) - w / 2;
+        const tip = `${cats[i]}${d.out != null ? ` · ${f(d.out, 1)} °C` : ""}\n${ylab}: ${v == null ? "—" : f(v, dec)}`;
+        return `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" data-tip="${vcEsc(tip)}" fill="transparent"/>` +
+          (v == null ? "" : vcBar(x, sy(v), w, y0 - sy(v), color, tip));
+      }).join(""),
+    });
+    const withH = C.filter((d) => d.hours != null);
+    const ms = vcMean(C.map((d) => d.starts)), mh = vcMean(withH.map((d) => d.hours));
+    const sSt = withH.reduce((a, d) => a + d.starts, 0), sH = withH.reduce((a, d) => a + d.hours, 0);
+    const mc = sSt > 0 ? (sH * 60) / sSt : null;
+    const warn = mc != null && mc < 20;
+    return `<div class="ot">${t("cyc_title")}</div>
+      <div class="ostack">
+        <div class="os" style="margin:4px 0 0">${t("starts_day")}</div>${mk(C.map((d) => d.starts), VC_SERIES.heating, t("starts_day"), 0)}
+        <div class="os" style="margin:4px 0 0">${t("cycle_min")}</div>${mk(C.map((d) => d.cycle), VC_SERIES.dhw, t("cycle_min"), 0)}
+      </div>
+      <div class="ostat${warn ? " warn" : ""}">${t("cyc_stats", { s: f(ms, 1), m: mc != null ? f(mc, 0) : "—", h: mh != null ? f(mh, 1) : "—" })}${warn ? ` · ${t("cyc_warn")}` : ""}</div>`;
+  },
+
+  _optSolPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
+    const P = A.prof;
+    if (!P.some((x) => x.pac != null)) return `<div class="ot">${t("sol_title")}</div><div class="onote">${t("nodata_short")}</div>`;
+    const maxV = Math.max(1, ...P.map((x) => Math.max(x.pac || 0, x.pv || 0)));
+    const dhwMax = Math.max(0, ...P.map((x) => x.dhw));
+    const chart = vcPlot({
+      w: this._wHalf || 520, h: 240, aria: t("sol_title"),
+      x: { min: 0, max: 23, label: t("x_hour"), n: 8, exact: true, fmt: (v) => `${v}h` },
+      y: { min: 0, max: maxV * 1.1, label: t("y_w"), fmt: (v) => (v >= 1000 ? `${this._f(v / 1000, 1)}k` : `${v}`) },
+      layers: ({ sx, sy, m, ph }) => {
+        let s = "";
+        if (A.hasPv) {
+          const pts = P.map((x, h) => [sx(h), sy(x.pv || 0)]);
+          s += `<path d="${vcPath(pts)} L${sx(23)} ${sy(0)} L${sx(0)} ${sy(0)} Z" fill="${VC_SERIES.pv}" opacity=".18"/>`;
+          s += `<path d="${vcPath(pts)}" fill="none" stroke="${VC_SERIES.pv}" stroke-width="2"/>`;
+        }
+        if (dhwMax > 0) P.forEach((x, h) => { if (x.dhw > 0) s += `<rect x="${sx(h) - 6}" y="${m.t + ph - 6}" width="12" height="6" rx="2" fill="${VC_SERIES.dhw}" opacity="${0.35 + 0.65 * (x.dhw / dhwMax)}"/>`; });
+        s += `<path d="${vcPath(P.map((x, h) => [sx(h), sy(x.pac || 0)]))}" fill="none" stroke="${VC_SERIES.heating}" stroke-width="2.2"/>`;
+        const step = sx(1) - sx(0);
+        P.forEach((x, h) => {
+          const tip = `${h}h–${h + 1}h\n${t("pac")}: ${f(x.pac || 0)} W${A.hasPv ? `\n${t("pv")}: ${f(x.pv || 0)} W` : ""}${x.dhw ? `\n${t("dhw_h")}: ${x.dhw} ${t("h")}` : ""}`;
+          s += `<rect class="col" x="${sx(h) - step / 2}" y="${m.t}" width="${step}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+        });
+        return s;
+      },
+    });
+    const legend = `<div class="leg"><span><i class="ln" style="background:${VC_SERIES.heating}"></i>${t("pac")}</span>${A.hasPv ? `<span><i class="ln" style="background:${VC_SERIES.pv}"></i>${t("pv")}</span>` : ""}${dhwMax ? `<span><i style="background:${VC_SERIES.dhw}"></i>${t("dhw_h")}</span>` : ""}</div>`;
+    let stat = "";
+    if (A.solarShare != null) stat += `<div class="ostat">${t("sol_stats", { c: f(A.solarShare, 0) })}</div>`;
+    if (A.hasPv && A.dhwHour != null) {
+      const inPeak = A.dhwHour >= A.pvPeak[0] && A.dhwHour < A.pvPeak[1];
+      stat += `<div class="ostat${inPeak ? "" : " warn"}">${inPeak ? t("sol_ok") : t("sol_tip", { h: A.dhwHour, a: A.pvPeak[0], b: A.pvPeak[1], k: A.dhwPerDay != null ? this._f(A.dhwPerDay, 1) : "—" })}</div>`;
+    }
+    return `<div class="ot">${t("sol_title")}</div><div class="os">${t("sol_sub")}</div>${legend}${chart}${stat}`;
+  },
+
+  _optMonPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
+    const M = A.months;
+    if (!M.length) return `<div class="ot">${t("mon_title")}</div><div class="onote">${t("nodata_short")}</div>`;
+    const price = this._n("price");
+    const lang = vcLang(this._hass, this._config);
+    const cats = M.map((m) => new Date(m.t).toLocaleDateString(lang, { month: "short" }));
+    const tot = M.map((m) => m.heat + m.dhw + m.cool);
+    const hasCool = M.some((m) => m.cool > 0), split = M.some((m) => m.split);
+    const series = [["heat", "heating", VC_SERIES.heating], ...(split ? [["dhw", "dhw", VC_SERIES.dhw]] : []), ...(hasCool ? [["cool", "cooling", VC_SERIES.cooling]] : [])];
+    const chart = vcPlot({
+      w: this._wWide || 900, h: 250, aria: t("mon_title"),
+      x: { cats, maxLabels: 12 },
+      y: { min: 0, max: Math.max(1, ...tot) * 1.1, label: t("y_kwh") },
+      layers: ({ sx, sy, bw, y0, m, ph }) => M.map((mm, i) => {
+        const w = Math.min(46, bw * 0.62), x = sx(i) - w / 2;
+        let acc = 0, s = "";
+        const tip = `${cats[i]}\n${series.map(([k, n]) => `${t(n)}: ${f(mm[k])} kWh`).join("\n")}\n${t("total")}: ${f(tot[i])} kWh${price != null ? ` · ${this._f(tot[i] * price, 0)} €` : ""}${mm.dju >= 50 ? `\n${t("kwh_dju")}: ${this._f(tot[i] / mm.dju, 2)}` : ""}`;
+        s += `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+        series.forEach(([k, n, col], si) => {
+          const v = mm[k];
+          if (v <= 0) return;
+          const yTop = sy(acc + v), yBot = sy(acc);
+          const top = si === series.length - 1 || series.slice(si + 1).every(([k2]) => mm[k2] <= 0);
+          s += vcBar(x, yTop + (acc > 0 ? 0 : 0), w, Math.max(0, yBot - yTop - (acc > 0 ? 2 : 0)), col, tip, top);
+          acc += v;
+        });
+        if (price != null && tot[i] > 0 && bw >= 38) s += `<text class="tk" x="${sx(i)}" y="${sy(tot[i]) - 6}" text-anchor="middle">${this._f(tot[i] * price, 0)} €</text>`;
+        return s;
+      }).join(""),
+    });
+    const legend = `<div class="leg">${series.map(([, n, col]) => `<span><i style="background:${col}"></i>${t(n)}</span>`).join("")}</div>`;
+    const dju = M.some((m) => m.dju > 0)
+      ? `<div class="djurow" style="grid-template-columns:repeat(${M.length},1fr)">${M.map((m, i) => `<span title="${t("kwh_dju")}">${m.dju >= 50 ? this._f(tot[i] / m.dju, 2) : "—"}</span>`).join("")}</div><div class="omuted djulab" style="text-align:right;margin-top:2px">${t("kwh_dju")}</div>`
+      : "";
+    return `<div class="ot">${t("mon_title")}</div><div class="os">${t("mon_sub", { p: price != null ? `${this._f(price, 3)} €` : "—" })}</div>${legend}${chart}${dju}`;
+  },
+};
+
+function vcLang(hass, cfg) {
+  const forced = cfg && cfg.language;
+  const l = String(forced || (hass && hass.locale && hass.locale.language) || (hass && hass.language) || "fr").toLowerCase();
+  return l.startsWith("fr") ? "fr" : "en";
+}
+
+Object.assign(VitocalCard.prototype, VcOptMixin);
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Mini carte                                                                                 */
@@ -1195,7 +2115,7 @@ function buildMiniSVG() {
 class VitocalMiniCard extends VitocalCard {
   static getStubConfig() { return {}; }
   setConfig(config) {
-    super.setConfig(Object.assign({ title: "PAC" }, config || {}));
+    super.setConfig(Object.assign({}, config || {}));
   }
   getCardSize() { return 2; }
   getGridOptions() { return { columns: 6, min_columns: 4, rows: 2 }; }
@@ -1213,10 +2133,10 @@ class VitocalMiniCard extends VitocalCard {
               <span class="pill" id="m_mode"><span class="dot"></span><span id="m_mode_t">—</span></span>
             </div>
             <div class="mstats">
-              <div class="ms" data-e="outside_temp"><div class="l">Ext.</div><div class="v" id="m_out">—</div></div>
-              <div class="ms" data-e="supply_temp"><div class="l">Départ</div><div class="v" id="m_sup">—</div></div>
-              <div class="ms" data-e="dhw_temp"><div class="l">Ballon</div><div class="v" id="m_dhw">—</div></div>
-              <div class="ms" data-e="power" id="m_pow_w"><div class="l">Élec.</div><div class="v" id="m_pow">—</div></div>
+              <div class="ms" data-e="outside_temp"><div class="l">${this._t("m_out")}</div><div class="v" id="m_out">—</div></div>
+              <div class="ms" data-e="supply_temp"><div class="l">${this._t("m_sup")}</div><div class="v" id="m_sup">—</div></div>
+              <div class="ms" data-e="dhw_temp"><div class="l">${this._t("m_dhw")}</div><div class="v" id="m_dhw">—</div></div>
+              <div class="ms" data-e="power" id="m_pow_w"><div class="l">${this._t("m_pow")}</div><div class="v" id="m_pow">—</div></div>
               <div class="ms" data-e="cop" id="m_cop_w"><div class="l">COP</div><div class="v" id="m_cop">—</div></div>
             </div>
           </div>
@@ -1239,7 +2159,7 @@ class VitocalMiniCard extends VitocalCard {
 
   _applyLayout() {
     const n = this.shadowRoot && this.shadowRoot.getElementById("m_name");
-    if (n) n.textContent = this._config.title || "";
+    if (n) n.textContent = this._config.title != null ? this._config.title : this._hass ? this._t("default_title") : "";
   }
 
   _update() {
@@ -1251,7 +2171,7 @@ class VitocalMiniCard extends VitocalCard {
     const pill = this._$("m_mode");
     pill.style.setProperty("--mc", VC_MODES[mode].color);
     pill.classList.toggle("live", mode !== "standby" && mode !== "off");
-    const short = { heating: "Chauffage", dhw: compOn ? "ECS" : "ECS · circ.", cooling: "Froid", circulation: modeLabel };
+    const short = { heating: this._t("sh_heat"), dhw: compOn ? this._t("sh_dhw") : this._t("sh_dhwc"), cooling: this._t("sh_cool"), circulation: modeLabel };
     this._txt("m_mode_t", short[mode] || modeLabel);
 
     const fan = this._$("mfan");

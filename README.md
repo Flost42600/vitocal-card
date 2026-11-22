@@ -1,206 +1,181 @@
 # Vitocal Card
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-1.3.1-orange)
+[![Release](https://img.shields.io/github/v/release/Flost42600/vitocal-card)](https://github.com/Flost42600/vitocal-card/releases)
+![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-41BDF5)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal** via l'intégration officielle **ViCare** de Home Assistant.
+Animated Lovelace card for **Viessmann Vitocal** heat pumps, built on Home Assistant's official **ViCare** integration. It shows a live diagram of the whole system and an **Optimization** tab that analyzes your history and recommends heating curve settings.
 
-![Chauffage plancher](images/heating.png)
+🇫🇷 [Version française](README.fr.md)
 
-| Production ECS | Rafraîchissement |
+![Floor heating](images/heating.png)
+
+| DHW heating | Cooling |
 |---|---|
-| ![ECS](images/dhw.png) | ![Froid](images/cooling.png) |
-| **Dégivrage** | **Téléphone** |
-| ![Dégivrage](images/defrost.png) | <img src="images/mobile.png" width="260"> |
+| ![DHW](images/dhw.png) | ![Cooling](images/cooling.png) |
+| **Defrost** | **Phone** |
+| ![Defrost](images/defrost.png) | <img src="images/mobile.png" width="260"> |
 
-## Installation via HACS
+## Features
 
-1. HACS → ⋮ → **Dépôts personnalisés** → URL `https://github.com/Flost42600/vitocal-card`, catégorie **Tableau de bord** (Dashboard).
-2. Rechercher **Vitocal Card** → Télécharger.
-3. Recharger le navigateur, puis ajouter la carte :
+- **Live animated diagram**: outdoor unit, refrigerant circuit (evaporator, compressor, condenser, expansion valve), circulation pump, 3-way valve, DHW tank and underfloor heating/cooling loop.
+- **Animations per operating mode**: floor heating, DHW heating, cooling (reversed cycle), active/passive defrost, preparing/circulation, standby. Fan speed follows compressor modulation, water flow speed follows the volumetric flow.
+- **Optimization tab**: heating curve recommendation with a one-click *Apply* button, energy signature, COP vs outdoor temperature, compressor starts and cycle length, heat pump vs solar production, monthly summary in kWh and €.
+- **Expert mode (R290)**: refrigerant circuit state points placed on the diagram (suction, discharge, liquid line, after expansion), saturation temperatures computed from pressures, superheat and subcooling.
+- **Mini card** for compact dashboards.
+- **Auto-discovery** of ViCare entities (`translation_key`), every entity can be overridden.
+- **English and French**, following your Home Assistant language. Click any element to open its entity.
+- Single JavaScript file, no dependencies, responsive down to phone width.
+
+## Installation
+
+### HACS (recommended)
+
+1. HACS → ⋮ → **Custom repositories** → URL `https://github.com/Flost42600/vitocal-card`, category **Dashboard**.
+2. Search for **Vitocal Card** → **Download**.
+3. Reload your browser (clear the cache in the mobile app).
+
+### Manual
+
+1. Copy `vitocal-card.js` to `/config/www/`.
+2. **Settings → Dashboards → ⋮ → Resources → Add resource**: URL `/local/vitocal-card.js`, type **JavaScript module**.
+3. Reload your browser.
+
+## Usage
 
 ```yaml
 type: custom:vitocal-card
 title: Vitocal
 ```
 
-ou la version compacte : `type: custom:vitocal-mini-card`
-
-## Installation manuelle
-
-1. Copier `vitocal-card.js` dans `/config/www/`.
-2. **Paramètres → Tableaux de bord → ⋮ → Ressources → Ajouter la ressource**
-   - URL : `/local/vitocal-card.js`
-   - Type : **Module JavaScript**
-3. Recharger le navigateur (Ctrl+F5, ou vider le cache de l'app mobile).
-4. Ajouter une carte **Manuel** :
-
-```yaml
-type: custom:vitocal-card
-title: Vitocal 16
-```
-
-Dans une vue **Sections**, la carte prend toute la largeur. Sur téléphone, elle passe en mode compact (textes agrandis, étiquettes secondaires masquées).
-
-### Mini-carte
-
-![Mini-carte](images/mini.png)
-
 ```yaml
 type: custom:vitocal-mini-card
-title: Vitocal 16
-navigation_path: /lovelace/pac   # optionnel : le clic sur le schéma ouvre cette vue
+title: Vitocal
+navigation_path: /lovelace/heat-pump   # optional: tapping the diagram opens this view
 ```
 
-Petit schéma animé (ventilateur, flux vers le ballon ou le plancher, ondes de chaleur ou de froid, givre en dégivrage), le mode en cours et 5 valeurs : extérieur, départ, ballon, puissance électrique, COP (affiché quand le compresseur tourne). Elle accepte les mêmes options `entities:`, `dhw_threshold` et `max_power` que la grande carte. Dans une vue Sections, elle occupe une demi-largeur sur 2 rangées. Sur téléphone, elle passe en mode compact (textes agrandis, étiquettes secondaires masquées).
+![Mini card](images/mini.png)
 
-## Animations par mode
+In a **Sections** view the main card spans the full width; the mini card takes half a width over 2 rows.
 
-| Mode | Déclencheur | Rendu |
-|---|---|---|
-| Chauffage plancher | phase `heating` + départ < seuil ECS | Fluide frigorigène animé, ventilateur, eau orange vers le plancher, ondes de chaleur |
-| Production ECS | départ ≥ `dhw_threshold`, charge unique, ou `dhw_active` | Vanne 3 voies vers le ballon, serpentin rouge, bulles, halo du ballon |
-| Rafraîchissement | phase `cooling` / `hvac_action: cooling` / mode ViCare `cooling` | Cycle inversé, flèches d'air vers l'extérieur, eau cyan, flocons sur le plancher |
-| Dégivrage | phase `defrost`, `passive_defrost`, `preparing_defrost` | Givre sur l'unité, cycle inversé, ventilateur arrêté (actif) ou lent (passif) |
-| Préparation / circulation | pompe active sans compresseur | Eau gris-bleu, frigorigène au repos |
-| Veille | rien ne tourne | Tout statique |
+## Optimization tab
 
-La vitesse du ventilateur suit la modulation du compresseur (ou puissance / `max_power`). La vitesse du flux d'eau suit le débit volumique.
+![Optimization](images/optimization.png)
 
-Chaque élément est cliquable et ouvre la fenêtre de l'entité dans HA.
+The card reads Home Assistant's **long-term statistics** (recorder) directly, so no extra integration is needed. Choose a 14, 30 or 90-day period.
 
-## Mode expert (circuit frigorifique · R290)
+### Heating curve recommendation
 
-Le bouton **Expert** dans l'en-tête de la grande carte affiche le circuit frigorifique. Le choix est mémorisé dans le navigateur.
+The card rebuilds your curve with Viessmann's formula:
 
-![Mode expert](images/expert.png)
-
-### Étiquettes positionnées sur le cycle
-
-| Point | Contenu |
-|---|---|
-| **Aspiration** (évaporateur → compresseur) | BP, température d'évaporation saturée, température d'aspiration, surchauffe (SH) |
-| **Refoulement** (compresseur → condenseur) | HP, température de condensation saturée, température de refoulement |
-| **Liquide** (condenseur → détendeur) | Température liquide condenseur, sous-refroidissement (SR) |
-| **Après détente** (détendeur → évaporateur) | Température liquide évaporateur, écart avec l'air extérieur (ou le retour d'eau en froid) |
-
-En rafraîchissement et en dégivrage, le cycle est inversé : les étiquettes changent de côté pour rester au bon endroit.
-
-### Relation pression / température R290
-
-Courbe de saturation du propane (CoolProp, −40 à 80 °C, interpolation en ln P, écart < 0,05 K) :
-
-- **T. évaporation** = Tsat(BP), ou à défaut la température liquide évaporateur (mélange diphasique après détente). La BP est alors estimée (≈).
-- **T. condensation** = Tsat(HP), ou à défaut liquide condenseur + sous-refroidissement ViCare.
-- **Surchauffe** = T aspiration − T évaporation (le capteur ViCare est affiché, et la valeur calculée en complément).
-- **Sous-refroidissement** = T condensation − T liquide condenseur.
-
-Les valeurs estimées sont marquées « ≈ » et affichées en gris.
-
-### Tuiles « Circuit frigorifique »
-
-Surchauffe (diagnostic : < 2 K faible, 2–10 K normale, > 10 K élevée), sous-refroidissement, T. évaporation, T. condensation. Les tuiles sans donnée sont masquées.
-
-### Entités
-
-| Clé | Entité par défaut |
-|---|---|
-| `liquid_temp` | `sensor.e3_vitocal_condenser_liquid_temperature` |
-| `evaporator_liquid_temp` | `sensor.e3_vitocal_evaporator_liquid_temperature` |
-| `overheat` | `sensor.e3_vitocal_evaporator_overheat_temperature` |
-| `subcooling` | `sensor.e3_vitocal_condenser_subcooling_temperature` |
-| `compressor_inlet_pressure` / `compressor_outlet_pressure` | auto-détection ViCare (BP / HP) |
-| `compressor_inlet_temp` / `compressor_outlet_temp` | auto-détection ViCare (aspiration / refoulement) |
-
-Options :
-
-```yaml
-expert_mode: true            # mode expert affiché par défaut
-show_expert_toggle: true     # false = masque le bouton et impose expert_mode
-refrigerant: R290            # fluide (table R290 intégrée)
-pressure_type: absolute      # ou "relative" si les pressions ViCare sont en bar relatif
+```
+flow = setpoint + shift − slope × Δ × (1.4347 + 0.021 Δ + 247.9·10⁻⁶ Δ²),  Δ = outdoor − setpoint
 ```
 
-## Options
+Since the last curve change, it looks at:
+
+| Signal | What it tells |
+|---|---|
+| Room temperature vs setpoint, by outdoor temperature | Too warm in all weather → lower the **shift**. Too warm only when cold → lower the **slope**. Too cool when cold → raise the slope. |
+| Compressor runtime per day in cold weather | Running almost continuously while the room stays below setpoint → curve too low. |
+| Starts per day and average cycle length in mild weather | Short cycles with a warm room → flow too hot in mild weather, lower the shift. |
+
+The recommendation changes **one parameter at a time** (slope ±1 step, shift ±2 K at most), shows the estimated gain (about 2.5% COP per kelvin of lower flow temperature) and a confidence level based on how much data is available. After a change, the card **waits 4 days** before recommending anything else, because underfloor heating reacts slowly.
+
+**Apply** asks for confirmation, then calls `number.set_value` on the ViCare slope/shift entity. Nothing changes without your confirmation. These are rules of thumb, not a guarantee: watch your comfort for a few days after each change.
+
+### Other charts
+
+- **Energy signature**: daily heating electricity vs average outdoor temperature, with a trend line, kWh per °C and the balance temperature (where heating stops).
+- **COP vs outdoor temperature**: daily COP (heat produced / electricity). Heat comes from `thermal_power`, or from flow × 1.163 × ΔT when that sensor is missing.
+- **Starts and cycles**: starts per day and average cycle length (two charts, no dual axis), runtime per day, short-cycling warning under 20 min.
+- **Heat pump and solar**: average hourly profile of heat pump power vs PV production, share of heat pump electricity used during PV production, and a suggestion to move DHW heating into the solar peak.
+- **Monthly summary**: heating / DHW / cooling electricity per month, cost at the current price, kWh per heating degree-day (base 17 °C).
+
+Statistics need a `state_class` on the sensors (ViCare sensors have one) and a few weeks of history for meaningful results.
+
+## Expert mode (refrigerant circuit, R290)
+
+![Expert mode](images/expert.png)
+
+The **Expert** button in the header shows refrigerant data; the choice is remembered in the browser.
+
+| State point | Content |
+|---|---|
+| **Suction** | LP, saturated evaporation temperature, suction temperature, superheat (SH) |
+| **Discharge** | HP, saturated condensation temperature, discharge temperature |
+| **Liquid line** | Condenser liquid temperature, subcooling (SC) |
+| **After expansion** | Evaporator liquid temperature, gap to outdoor air (or to water return when cooling) |
+
+Labels swap sides when the cycle is reversed (cooling, defrost). Saturation uses the propane curve (CoolProp, −40 to 80 °C, ln P interpolation, error < 0.05 K). When LP is missing, the evaporator liquid temperature is used and LP is estimated (shown with ≈). Superheat is diagnosed: < 2 K low (floodback risk), 2–10 K normal, > 10 K high (low charge?).
+
+## Configuration
 
 ```yaml
 type: custom:vitocal-card
-title: Vitocal 16
-dhw_threshold: 40      # °C : au-dessus, le départ est considéré comme une charge ECS
-max_power: 4500        # W : puissance max onduleur, pour estimer la modulation
+title: Vitocal
+language: en               # optional: en or fr (default: Home Assistant language)
+dhw_threshold: 40          # °C: flow temperature above which the pump is considered heating DHW
+max_power: 4500            # W: inverter max power, used to estimate modulation
 show_header: true
 show_stats: true
-expert_mode: false     # mode expert affiché par défaut
-show_expert_toggle: true
+show_optimization: true    # Diagram / Optimization tabs
+optimization_days: 30      # default period: 14, 30 or 90
+hdd_base: 17               # °C: base for heating degree-days
+expert_mode: false         # expert mode shown by default
+show_expert_toggle: true   # false hides the button and forces expert_mode
 refrigerant: R290
-pressure_type: absolute # ou relative
-device_id: abc123...   # optionnel : limite l'auto-détection à un appareil ViCare
-entities:              # optionnel : remplacer n'importe quelle entité (null = masquer)
-  room_temp: sensor.sonde_de_temperature_chauffage
-  thermal_power: sensor.puissance_thermique_instantanee
-  dhw_active: binary_sensor.pac_production_ecs
+pressure_type: absolute    # or "relative" if ViCare pressures are gauge pressures
+device_id: abc123          # optional: limit auto-discovery to one ViCare device
+entities:                  # optional: override any entity (null hides it)
+  room_temp: sensor.living_room_temperature
+  pv_power: sensor.inverter_active_power
+  price: sensor.electricity_price
 ```
 
-### Clés d'entités disponibles
+### Entity keys
 
-`climate`, `water_heater`, `compressor`, `compressor_phase`, `circulation_pump`, `frost_protection`, `one_time_charge`, `dhw_charging`, `dhw_active`, `outside_temp`, `primary_supply`, `secondary_supply`, `supply_temp`, `return_temp`, `dhw_temp`, `dhw_target`, `dhw_mode`, `flow`, `pressure`, `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today`, `compressor_hours`, `compressor_starts`, `heating_rod_hours`, `room_temp`, `condensation_protection`, `compressor_modulation`, `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_outlet_pressure`, `compressor_inlet_pressure`, `liquid_temp`, `evaporator_liquid_temp`, `overheat`, `subcooling`, `pump_rotation`.
+Resolution order: `entities:` in the card → default entity ID → ViCare auto-discovery via `translation_key`.
 
-Ordre de résolution : `entities:` dans la carte → ID par défaut (installation de référence, E3 Vitocal 16) → auto-détection ViCare via `translation_key`.
-
-## Entités par défaut (installation de référence)
-
-| Élément | Entité |
+| Group | Keys |
 |---|---|
-| Phase compresseur | `sensor.e3_vitocal_compressor_phase` |
-| Compresseur / pompe | `binary_sensor.e3_vitocal_compresseur`, `binary_sensor.e3_vitocal_pompe_de_circulation` |
-| Puissance électrique | `sensor.e3_vitocal_16_inverter_power` |
-| Extérieur | `sensor.e3_vitocal_temperature_exterieure` |
-| Primaire / secondaire | `sensor.e3_vitocal_temperature_d_alimentation_du_circuit_primaire`, `sensor.e3_vitocal_secondary_circuit_supply_temperature` |
-| Départ / retour plancher | `sensor.e3_vitocal_supply_temperature`, `sensor.e3_vitocal_temperature_de_retour` |
-| Ballon ECS | `sensor.e3_vitocal_dhw_storage_temperature`, `number.e3_vitocal_dhw_temperature`, `select.e3_vitocal_16_dhw_operating_mode` |
-| Débit / pression | `sensor.e3_vitocal_volumetric_flow`, `sensor.e3_vitocal_supply_pressure` |
-| Pièce / programme | `climate.e3_vitocal_chauffage`, `sensor.sonde_de_temperature_chauffage` |
-| Thermique / COP | `sensor.puissance_thermique_instantanee`, `sensor.cop` (sinon calcul débit × 1,163 × ΔT) |
-| SCOP, énergie, heures | `sensor.e3_vitocal_seasonal_performance_factor*`, `*_consumption_today`, `*_compressor_hours/starts` |
-| Badge anti-condensation | `input_boolean.protection_condensation_plancher` (affiché en mode froid) |
+| Core | `climate`, `water_heater`, `compressor`, `compressor_phase`, `circulation_pump`, `frost_protection`, `one_time_charge`, `dhw_charging`, `dhw_active` |
+| Temperatures | `outside_temp`, `primary_supply`, `secondary_supply`, `supply_temp`, `return_temp`, `dhw_temp`, `dhw_target`, `room_temp` |
+| Hydraulics | `flow`, `pressure`, `pump_rotation`, `dhw_mode` |
+| Power and energy | `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today` |
+| Compressor | `compressor_hours`, `compressor_starts`, `compressor_modulation`, `heating_rod_hours` |
+| Refrigerant | `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_inlet_pressure`, `compressor_outlet_pressure`, `liquid_temp`, `evaporator_liquid_temp`, `overheat`, `subcooling` |
+| Optimization | `heating_curve_slope`, `heating_curve_shift`, `normal_temp`, `pv_power`, `price` |
+| Other | `condensation_protection` (badge shown in cooling) |
 
-## Pour un rendu identique aux captures (recommandé)
+`room_temp`, `thermal_power`, `cop`, `pv_power`, `price` and `condensation_protection` are not ViCare entities: set them with `entities:`.
 
-Dans **Paramètres → Appareils et services → ViCare → (ta PAC) → Entités**, afficher les entités désactivées et activer :
+### Recommended ViCare entities to enable
 
-- **Modulation du compresseur** : % sous le compresseur, vitesse réelle du ventilateur
-- **Température d'entrée du compresseur** et **Température de sortie du compresseur**
-- **Pression de sortie du compresseur** (haute pression, bar)
-- **Température du liquide du condenseur** : sous le détendeur
-- **Rotation de la pompe du circuit primaire**
+Some ViCare entities are disabled by default. In **Settings → Devices & services → ViCare → your heat pump → Entities**, show disabled entities and enable: compressor modulation, compressor inlet/outlet temperature and pressure, condenser liquid temperature, evaporator liquid temperature, evaporator overheat, primary circuit pump rotation. The card picks them up automatically.
 
-La carte les détecte automatiquement (aucune config à ajouter). Si la Vitocal ne les fournit pas via l'API, elles restent « indisponibles » et les étiquettes sont simplement masquées.
+## DHW detection
 
-## Détection ECS plus fine (optionnel)
-
-ViCare n'expose pas la vanne 3 voies. Par défaut, la carte utilise le seuil de température de départ (avec 3 K d'hystérésis). Pour une détection plus fine :
+ViCare does not expose the 3-way valve position. By default the card considers the heat pump is heating DHW when the flow temperature exceeds `dhw_threshold` (3 K hysteresis) or when the one-time charge is active. For finer detection, create a template sensor and pass it as `dhw_active`:
 
 ```yaml
-# configuration.yaml
 template:
   - binary_sensor:
-      - name: "PAC production ECS"
-        unique_id: pac_production_ecs
+      - name: "Heat pump DHW heating"
+        unique_id: heat_pump_dhw_heating
         state: >
-          {{ is_state('binary_sensor.e3_vitocal_compresseur', 'on')
-             and states('sensor.e3_vitocal_supply_temperature') | float(0) >
-                 states('sensor.e3_vitocal_dhw_storage_temperature') | float(0) - 2 }}
+          {{ is_state('binary_sensor.vitocal_compressor', 'on')
+             and states('sensor.vitocal_supply_temperature') | float(0) >
+                 states('sensor.vitocal_dhw_storage_temperature') | float(0) - 2 }}
 ```
 
-puis dans la carte : `entities: { dhw_active: binary_sensor.pac_production_ecs }`.
+## Notes
 
-## Remarques
+- The ViCare API is polled about every 60 s, so the diagram updates at that pace.
+- If saturation temperatures look about 3 K off, your pressures are probably gauge pressures: set `pressure_type: relative`.
+- Tested with a Vitocal (E3 platform, R290). Other Vitocal models should work with the entities they expose; labels without data are hidden.
 
-- L'API ViCare est interrogée environ toutes les 60 s : les animations changent d'état à ce rythme.
-- `thermal_power` : la carte la traite comme des kW (unité `W` convertie automatiquement). Si elle reste à 0 pendant que le compresseur tourne, la carte calcule la puissance à partir du débit et du ΔT (affichée avec « ≈ »).
+## License
 
-Sur une autre installation, les entités ViCare standard sont détectées automatiquement. Les capteurs perso (`room_temp`, `thermal_power`, `cop`, `condensation_protection`) se renseignent via `entities:`.
-
-## Licence
-
-MIT
+[MIT](LICENSE)
