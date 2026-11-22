@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.2.0
+ * Version 1.3.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.2.0";
+const VC_VERSION = "1.3.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -182,6 +182,28 @@ function tempColor(t) {
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+/* Courbes de saturation (pression absolue en bar) — CoolProp, pas de 5 K, interpolation en ln(P) */
+const VC_REFRIGERANTS = {
+  R290: [[-40, 1.111], [-35, 1.372], [-30, 1.678], [-25, 2.034], [-20, 2.445], [-15, 2.916], [-10, 3.453], [-5, 4.06], [0, 4.745],
+    [5, 5.511], [10, 6.366], [15, 7.315], [20, 8.365], [25, 9.521], [30, 10.79], [35, 12.179], [40, 13.694], [45, 15.343],
+    [50, 17.133], [55, 19.072], [60, 21.168], [65, 23.43], [70, 25.868], [75, 28.493], [80, 31.319]],
+};
+function satT(table, pAbs) { // pression absolue -> température de saturation
+  if (pAbs == null || !(pAbs > 0)) return null;
+  const lp = Math.log(pAbs);
+  let i = 1;
+  while (i < table.length - 1 && pAbs > table[i][1]) i++;
+  const [t0, p0] = table[i - 1], [t1, p1] = table[i];
+  return t0 + ((lp - Math.log(p0)) * (t1 - t0)) / (Math.log(p1) - Math.log(p0));
+}
+function satP(table, t) { // température -> pression absolue de saturation
+  if (t == null || isNaN(t)) return null;
+  let i = 1;
+  while (i < table.length - 1 && t > table[i][0]) i++;
+  const [t0, p0] = table[i - 1], [t1, p1] = table[i];
+  return Math.exp(Math.log(p0) + ((t - t0) * (Math.log(p1) - Math.log(p0))) / (t1 - t0));
+}
+
 /* ------------------------------------------------------------------------------------------ */
 /*  SVG statique                                                                               */
 /* ------------------------------------------------------------------------------------------ */
@@ -298,10 +320,9 @@ function buildSVG() {
     <path d="M508 431 L526 449 M526 431 L508 449" stroke="#9aa5b1" stroke-width="2.2" stroke-linecap="round"/>
   </g>
   <text id="t_liq" class="sub" x="517" y="484" text-anchor="middle"></text>
-  <g class="xp">
-    <text id="t_sh" class="sub clickable" data-e="overheat" x="383" y="172" text-anchor="end"></text>
-    <text id="t_eliq" class="sub clickable" data-e="evaporator_liquid_temp" x="383" y="414" text-anchor="end"></text>
-    <text id="t_sc" class="sub clickable" data-e="subcooling" x="652" y="414" text-anchor="start"></text>
+  <g class="xp">${["suc", "dis", "liq", "exp"].map((k) => `
+    <g id="tag_${k}" class="tag clickable"><path class="ld"/><circle class="ldot" r="4.5"/><rect class="tb" rx="9"/>
+      <text class="tt"></text><text class="tv1"></text><text class="tv2"></text><text class="tv3"></text></g>`).join("")}
   </g>
 
   <!-- ===== Circuit eau ===== -->
@@ -394,8 +415,16 @@ ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120
 .xbtn:hover{color:#e6e9ee}.xbtn[aria-pressed="true"]{color:#c9b3ff;border:1px solid rgba(201,179,255,.45);background:rgba(201,179,255,.1)}
 .xbtn:focus-visible{outline:2px solid #c9b3ff;outline-offset:2px}
 .xp{display:none}.expert .xp{display:inline}
-.xp text,.expert #t_liq{fill:#c9b3ff}
 .narrow .xp{display:none}
+.expert:not(.narrow) #t_cin,.expert:not(.narrow) #t_cout,.expert:not(.narrow) #t_cp,.expert:not(.narrow) #t_liq{display:none}
+.tag .tb{fill:rgba(20,22,28,.94);stroke:rgba(201,179,255,.42);stroke-width:1.3}
+.tag .ld{stroke:#c9b3ff;stroke-width:1.6;stroke-dasharray:3 3;fill:none;opacity:.8}
+.tag .ldot{fill:#16191d;stroke:#c9b3ff;stroke-width:2}
+.tag text{stroke-width:0;paint-order:normal}
+.tag .tt{fill:#c9b3ff;font-size:11.5px;font-weight:600;letter-spacing:1px}
+.tag .tv1,.tag .tv2,.tag .tv3{fill:#e6e9ee;font-size:14.5px}
+.tag .dim{fill:#9aa3ad}
+.tag.hide{display:none}
 .xpanel{display:none;padding:0 14px 14px}.expert .xpanel{display:block}
 .xph{font-size:11.5px;color:#c9b3ff;text-transform:uppercase;letter-spacing:.8px;margin:2px 2px 8px;display:flex;align-items:center;gap:8px}
 .xph::after{content:"";flex:1;height:1px;background:rgba(201,179,255,.18)}
@@ -581,14 +610,14 @@ class VitocalCard extends HTMLElement {
           <div class="tile" data-e="compressor_hours"><div class="tl">Compresseur</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
         </div>
         <div class="xpanel">
-          <div class="xph">Circuit frigorifique</div>
+          <div class="xph" id="x_head">Circuit frigorifique</div>
           <div class="tiles">
             <div class="tile" data-e="overheat" id="x_sh_w"><div class="tl">Surchauffe</div><div class="tv" id="x_sh">—</div><div class="ts" id="x_sh_s"></div></div>
-            <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">Sous-refroid.</div><div class="tv" id="x_sc">—</div><div class="ts">sortie condenseur</div></div>
-            <div class="tile" data-e="evaporator_liquid_temp" id="x_el_w"><div class="tl">Liquide évap.</div><div class="tv" id="x_el">—</div><div class="ts" id="x_el_s">après détendeur</div></div>
-            <div class="tile" data-e="liquid_temp" id="x_cl_w"><div class="tl">Liquide cond.</div><div class="tv" id="x_cl">—</div><div class="ts" id="x_cl_s">avant détendeur</div></div>
-            <div class="tile" data-e="compressor_outlet_pressure" id="x_p_w"><div class="tl">HP / BP</div><div class="tv" id="x_p">—</div><div class="ts" id="x_p_s"></div></div>
-            <div class="tile" data-e="compressor_outlet_temp" id="x_dt_w"><div class="tl">ΔT compresseur</div><div class="tv" id="x_dt">—</div><div class="ts" id="x_dt_s"></div></div>
+            <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">Sous-refroid.</div><div class="tv" id="x_sc">—</div><div class="ts" id="x_sc_s"></div></div>
+            <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">T. évaporation</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
+            <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">T. condensation</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
+            <div class="tile" data-e="compressor_outlet_temp" id="x_dsh_w"><div class="tl">Surch. refoul.</div><div class="tv" id="x_dsh">—</div><div class="ts" id="x_dsh_s"></div></div>
+            <div class="tile" data-e="compressor_outlet_pressure" id="x_lift_w"><div class="tl">Écart cond./évap.</div><div class="tv" id="x_lift">—</div><div class="ts" id="x_lift_s"></div></div>
           </div>
         </div>
       </ha-card>`;
@@ -863,12 +892,7 @@ class VitocalCard extends HTMLElement {
     this._txt("t_mod", mod != null ? `${this._f(mod, 0)} %` : compOn && power != null ? `≈${this._f(clamp(ratio * 100, 0, 100), 0)} %` : null);
     this._txt("t_phase", phase ? (VC_PHASES[phase] || phase) : null);
     const xp = !!this._expert;
-    const liqC = this._n("liquid_temp");
-    this._txt("t_liq", liqC == null ? null : `${xp && !this._narrow ? "Liq. cond. " : ""}${this._f(liqC, 1)}${this._deg()}`);
-    const sh = this._n("overheat"), eliq = this._n("evaporator_liquid_temp"), sc = this._n("subcooling");
-    this._txt("t_sh", sh != null ? `Surch. ${this._f(sh, 1)} K` : null);
-    this._txt("t_eliq", eliq != null ? `Liq. évap. ${this._f(eliq, 1)} °C` : null);
-    this._txt("t_sc", sc != null ? `S-refr. ${this._f(sc, 1)} K` : null);
+    this._txt("t_liq", this._T("liquid_temp"));
 
     // --- circuit eau ---
     const wOn = pumpOn;
@@ -970,46 +994,139 @@ class VitocalCard extends HTMLElement {
       this._html("k_comp", hrs != null ? `${this._f(hrs, 0)}<small>h</small>` : "—");
       this._txt("k_comp_s", starts != null ? `${this._f(starts, 0)} dém.${hrs && starts ? ` · ${this._f(hrs / starts, 1)} h/dém.` : ""}` : "");
     }
-    if (xp) this._updateExpert(compOn);
+    if (xp) this._updateExpert(compOn, cooling || defrostActive);
   }
 
-  _updateExpert(compOn) {
-    const show = (id, v) => this._cls(id, "hide", v == null);
-    const sh = this._n("overheat"), sc = this._n("subcooling");
-    const el = this._n("evaporator_liquid_temp"), cl = this._n("liquid_temp");
+  /* ---------- calculs frigorifiques (R290 par défaut) ---------- */
+  _refrig() {
+    const cfg = this._config;
+    const fluid = String(cfg.refrigerant || "R290").toUpperCase();
+    const table = VC_REFRIGERANTS[fluid] || VC_REFRIGERANTS.R290;
+    const off = cfg.pressure_type === "relative" ? 1.013 : 0; // capteurs en bar relatif -> +1 atm
     const hp = this._n("compressor_outlet_pressure"), bp = this._n("compressor_inlet_pressure");
-    const ti = this._n("compressor_inlet_temp"), to = this._n("compressor_outlet_temp");
-    show("x_sh_w", sh); show("x_sc_w", sc); show("x_el_w", el); show("x_cl_w", cl);
-    show("x_p_w", hp ?? bp); show("x_dt_w", ti != null && to != null ? 1 : null);
+    const tSucM = this._n("compressor_inlet_temp"), tDis = this._n("compressor_outlet_temp");
+    const tLiq = this._n("liquid_temp"), tEl = this._n("evaporator_liquid_temp");
+    const shS = this._n("overheat"), scS = this._n("subcooling");
+    const R = { fluid, hp, bp, tDis, tLiq, tEl, shS, scS };
+    // évaporation : depuis BP, sinon température liquide évaporateur (mélange diphasique après détente)
+    if (bp != null) { R.tEvap = satT(table, bp + off); R.tEvapSrc = "bp"; }
+    else if (tEl != null) { R.tEvap = tEl; R.tEvapSrc = "liq"; }
+    R.bpCalc = bp == null && R.tEvap != null ? satP(table, R.tEvap) - off : null;
+    // condensation : depuis HP, sinon liquide condenseur + sous-refroidissement ViCare
+    if (hp != null) { R.tCond = satT(table, hp + off); R.tCondSrc = "hp"; }
+    else if (tLiq != null && scS != null) { R.tCond = tLiq + scS; R.tCondSrc = "sc"; }
+    R.hpCalc = hp == null && R.tCond != null ? satP(table, R.tCond) - off : null;
+    // aspiration
+    R.tSuc = tSucM != null ? tSucM : R.tEvap != null && shS != null ? R.tEvap + shS : null;
+    R.tSucCalc = tSucM == null && R.tSuc != null;
+    R.shCalc = tSucM != null && R.tEvap != null ? tSucM - R.tEvap : null;
+    R.sh = shS != null ? shS : R.shCalc;
+    R.scCalc = R.tCond != null && R.tCondSrc === "hp" && tLiq != null ? R.tCond - tLiq : null;
+    R.sc = scS != null ? scS : R.scCalc;
+    R.dsh = tDis != null && R.tCond != null ? tDis - R.tCond : null;
+    R.lift = R.tCond != null && R.tEvap != null ? R.tCond - R.tEvap : null;
+    const hA = hp != null ? hp + off : R.hpCalc != null ? R.hpCalc + off : null;
+    const bA = bp != null ? bp + off : R.bpCalc != null ? R.bpCalc + off : null;
+    R.ratio = hA && bA ? hA / bA : null;
+    R.ratioCalc = hp == null || bp == null;
+    return R;
+  }
 
-    if (sh != null) {
-      this._html("x_sh", `${this._f(sh, 1)}<small>K</small>`);
-      let cls = "", txt = "compresseur arrêté";
-      if (compOn) {
-        if (sh < 2) { cls = "st-bad"; txt = "faible · risque retour liquide"; }
-        else if (sh <= 10) { cls = "st-ok"; txt = "normale (2–10 K)"; }
-        else { cls = "st-warn"; txt = "élevée · manque de fluide ?"; }
-      }
-      const s = this._$("x_sh_s"); s.className = "ts " + cls; s.textContent = txt;
-    }
-    if (sc != null) this._html("x_sc", `${this._f(sc, 1)}<small>K</small>`);
+  _tag(key, slot, title, lines, entity) {
+    const g = this._$("tag_" + key);
+    if (!g) return;
+    lines = lines.filter(Boolean);
+    if (!lines.length) { g.classList.add("hide"); return; }
+    g.classList.remove("hide");
+    const S = { TL: [282, 186, true, 440, 130], TR: [566, 186, true, 592, 130], BL: [284, 186, false, 440, 440], BR: [560, 172, false, 596, 440] }[slot];
+    const [bx, w, top, lx, py] = S;
+    const h = 26 + 19 * lines.length;
+    const by = top ? 112 - h : 458;
+    const r = g.querySelector(".tb");
+    r.setAttribute("x", bx); r.setAttribute("y", by); r.setAttribute("width", w); r.setAttribute("height", h);
+    g.querySelector(".ld").setAttribute("d", top ? `M${lx} ${by + h} V${py}` : `M${lx} ${py} V${by}`);
+    const d = g.querySelector(".ldot"); d.setAttribute("cx", lx); d.setAttribute("cy", py);
+    const tt = g.querySelector(".tt"); tt.setAttribute("x", bx + 11); tt.setAttribute("y", by + 18); tt.textContent = title;
+    ["tv1", "tv2", "tv3"].forEach((c, i) => {
+      const t = g.querySelector("." + c);
+      const ln = lines[i];
+      t.setAttribute("x", bx + 11); t.setAttribute("y", by + 38 + 19 * i);
+      if (!ln) { t.textContent = ""; return; }
+      t.textContent = ln.t; t.classList.toggle("dim", !!ln.dim);
+    });
+    if (entity) g.dataset.e = entity; else delete g.dataset.e;
+  }
+
+  _updateExpert(compOn, rev) {
+    const R = this._refrig();
+    const f1 = (v) => this._f(v, 1);
+    const L = (t, dim) => ({ t, dim });
+    const has = (k) => this._eid(k) && this._st(k);
+
+    // --- étiquettes positionnées sur le cycle ---
+    const suc = [
+      R.bp != null ? L(`BP ${f1(R.bp)} bar`) : R.bpCalc != null ? L(`BP ≈ ${f1(R.bpCalc)} bar`, true) : null,
+      R.tEvap != null ? L(`T. évap. ${f1(R.tEvap)} °C`, R.tEvapSrc !== "bp") : null,
+      R.tSuc != null || R.sh != null ? L([R.tSuc != null ? `Asp. ${R.tSucCalc ? "≈ " : ""}${f1(R.tSuc)} °C` : null, R.sh != null ? `SH ${f1(R.sh)} K` : null].filter(Boolean).join(" · ")) : null,
+    ];
+    const dis = [
+      R.hp != null ? L(`HP ${f1(R.hp)} bar`) : R.hpCalc != null ? L(`HP ≈ ${f1(R.hpCalc)} bar`, true) : null,
+      R.tCond != null ? L(`T. cond. ${f1(R.tCond)} °C`, R.tCondSrc !== "hp") : null,
+      R.tDis != null ? L([`Ref. ${f1(R.tDis)} °C`, R.dsh != null ? `DSH ${f1(R.dsh)} K` : null].filter(Boolean).join(" · ")) : null,
+    ];
+    const liq = [
+      R.tLiq != null ? L(`${f1(R.tLiq)} °C`) : null,
+      R.sc != null ? L(`SR ${f1(R.sc)} K${R.scS == null ? " (calc.)" : ""}`) : null,
+    ];
     const outT = this._n("outside_temp");
-    if (el != null) {
-      this._html("x_el", `${this._f(el, 1)}<small>°C</small>`);
-      this._txt("x_el_s", outT != null && compOn ? `${this._f(outT - el, 1)} K sous l'air ext.` : "après détendeur");
+    const expL = [
+      R.tEl != null ? L(`${f1(R.tEl)} °C`) : null,
+      !compOn || R.tEl == null ? null
+        : rev ? (this._n("return_temp") != null ? L(`${f1(this._n("return_temp") - R.tEl)} K sous le retour eau`, true) : null)
+        : outT != null ? L(`${f1(outT - R.tEl)} K sous l'air ext.`, true) : null,
+    ];
+    const sl = rev ? { suc: "TR", dis: "TL", liq: "BL", exp: "BR" } : { suc: "TL", dis: "TR", liq: "BR", exp: "BL" };
+    this._tag("suc", sl.suc, "ASPIRATION", suc, has("compressor_inlet_pressure") ? this._eid("compressor_inlet_pressure") : this._eid("overheat"));
+    this._tag("dis", sl.dis, "REFOULEMENT", dis, this._eid("compressor_outlet_pressure") || this._eid("compressor_outlet_temp"));
+    this._tag("liq", sl.liq, "LIQUIDE", liq, this._eid("liquid_temp"));
+    this._tag("exp", sl.exp, "APRÈS DÉTENTE", expL, this._eid("evaporator_liquid_temp"));
+
+    // --- tuiles ---
+    const show = (id, v) => this._cls(id, "hide", v == null);
+    this._txt("x_head", `Circuit frigorifique · ${R.fluid}`);
+    show("x_sh_w", R.sh); show("x_sc_w", R.sc); show("x_te_w", R.tEvap); show("x_tc_w", R.tCond);
+    show("x_dsh_w", R.dsh); show("x_lift_w", R.lift);
+
+    if (R.sh != null) {
+      this._html("x_sh", `${f1(R.sh)}<small>K</small>`);
+      let cls = "", txt = R.shS != null && R.shCalc != null ? `calc. ${f1(R.shCalc)} K` : R.shS == null ? "calculée" : "compresseur arrêté";
+      if (compOn) {
+        if (R.sh < 2) { cls = "st-bad"; txt = "faible · risque retour liquide"; }
+        else if (R.sh <= 10) { cls = "st-ok"; txt = "normale (2–10 K)"; }
+        else { cls = "st-warn"; txt = "élevée · manque de fluide ?"; }
+        if (R.shS != null && R.shCalc != null) txt += ` · calc. ${f1(R.shCalc)} K`;
+      }
+      const el = this._$("x_sh_s"); el.className = "ts " + cls; el.textContent = txt;
     }
-    if (cl != null) {
-      this._html("x_cl", `${this._f(cl, 1)}<small>°C</small>`);
-      const ws = this._n("secondary_supply") ?? this._n("supply_temp");
-      this._txt("x_cl_s", ws != null && compOn ? `${cl - ws >= 0 ? "+" : ""}${this._f(cl - ws, 1)} K vs départ eau` : "avant détendeur");
+    if (R.sc != null) {
+      this._html("x_sc", `${f1(R.sc)}<small>K</small>`);
+      this._txt("x_sc_s", R.scS != null ? (R.scCalc != null ? `calc. ${f1(R.scCalc)} K` : "sortie condenseur") : `T. cond. − liquide ${f1(R.tLiq)} °C`);
     }
-    if (hp != null || bp != null) {
-      this._html("x_p", `${hp != null ? this._f(hp, 1) : "—"} / ${bp != null ? this._f(bp, 1) : "—"}<small>bar</small>`);
-      this._txt("x_p_s", hp != null && bp != null && bp > 0 ? `rapport ${this._f(hp / bp, 1)}` : "haute / basse pression");
+    if (R.tEvap != null) {
+      this._html("x_te", `${f1(R.tEvap)}<small>°C</small>`);
+      this._txt("x_te_s", R.tEvapSrc === "bp" ? `saturation à ${f1(R.bp)} bar` : `≈ liquide évap. · BP ≈ ${f1(R.bpCalc)} bar`);
     }
-    if (ti != null && to != null) {
-      this._html("x_dt", `${this._f(to - ti, 1)}<small>K</small>`);
-      this._txt("x_dt_s", `${this._f(ti, 1)} → ${this._f(to, 1)} °C`);
+    if (R.tCond != null) {
+      this._html("x_tc", `${f1(R.tCond)}<small>°C</small>`);
+      this._txt("x_tc_s", R.tCondSrc === "hp" ? `saturation à ${f1(R.hp)} bar` : `liquide + SR · HP ≈ ${f1(R.hpCalc)} bar`);
+    }
+    if (R.dsh != null) {
+      this._html("x_dsh", `${f1(R.dsh)}<small>K</small>`);
+      this._txt("x_dsh_s", `refoulement ${f1(R.tDis)} °C`);
+    }
+    if (R.lift != null) {
+      this._html("x_lift", `${f1(R.lift)}<small>K</small>`);
+      this._txt("x_lift_s", R.ratio != null ? `rapport ${R.ratioCalc ? "≈ " : ""}${f1(R.ratio)}` : "");
     }
   }
 }

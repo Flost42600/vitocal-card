@@ -1,7 +1,7 @@
 # Vitocal Card
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-1.2.0-orange)
+![Version](https://img.shields.io/badge/version-1.3.0-orange)
 
 Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal** via l'intégration officielle **ViCare** de Home Assistant.
 
@@ -69,22 +69,41 @@ La vitesse du ventilateur suit la modulation du compresseur (ou puissance / `max
 
 Chaque élément est cliquable et ouvre la fenêtre de l'entité dans HA.
 
-## Mode expert (circuit frigorifique)
+## Mode expert (circuit frigorifique · R290)
+
+Le bouton **Expert** dans l'en-tête de la grande carte affiche le circuit frigorifique. Le choix est mémorisé dans le navigateur.
 
 ![Mode expert](images/expert.png)
 
-Le bouton **Expert** dans l'en-tête de la grande carte affiche les données du circuit frigorifique. Le choix est mémorisé dans le navigateur.
+### Étiquettes positionnées sur le cycle
 
-- Sur le schéma : surchauffe (côté aspiration), température liquide évaporateur (après détendeur), température liquide condenseur (avant détendeur), sous-refroidissement si disponible.
-- Une rangée de tuiles **Circuit frigorifique** :
-  - **Surchauffe** avec diagnostic : < 2 K faible (risque de retour liquide), 2–10 K normale, > 10 K élevée (manque de fluide ?)
-  - **Liquide évaporateur**, avec l'écart par rapport à l'air extérieur
-  - **Liquide condenseur**, avec l'écart par rapport au départ d'eau
-  - **HP / BP** et rapport de compression (si les deux pressions sont activées)
-  - **ΔT compresseur** (sortie − entrée)
-  - **Sous-refroidissement** (si l'entité existe)
+| Point | Contenu |
+|---|---|
+| **Aspiration** (évaporateur → compresseur) | BP, température d'évaporation saturée, température d'aspiration, surchauffe (SH) |
+| **Refoulement** (compresseur → condenseur) | HP, température de condensation saturée, température de refoulement, surchauffe au refoulement (DSH) |
+| **Liquide** (condenseur → détendeur) | Température liquide condenseur, sous-refroidissement (SR) |
+| **Après détente** (détendeur → évaporateur) | Température liquide évaporateur, écart avec l'air extérieur (ou le retour d'eau en froid) |
 
-Entités utilisées (ViCare, désactivées par défaut) :
+En rafraîchissement et en dégivrage, le cycle est inversé : les étiquettes changent de côté pour rester au bon endroit.
+
+### Relation pression / température R290
+
+Courbe de saturation du propane (CoolProp, −40 à 80 °C, interpolation en ln P, écart < 0,05 K) :
+
+- **T. évaporation** = Tsat(BP), ou à défaut la température liquide évaporateur (mélange diphasique après détente). La BP est alors estimée (≈).
+- **T. condensation** = Tsat(HP), ou à défaut liquide condenseur + sous-refroidissement ViCare.
+- **Surchauffe** = T aspiration − T évaporation (le capteur ViCare est affiché, et la valeur calculée en complément).
+- **Sous-refroidissement** = T condensation − T liquide condenseur.
+- **Surchauffe refoulement** = T refoulement − T condensation.
+- **Rapport de compression** = HP abs / BP abs.
+
+Les valeurs estimées sont marquées « ≈ » et affichées en gris.
+
+### Tuiles « Circuit frigorifique »
+
+Surchauffe (diagnostic : < 2 K faible, 2–10 K normale, > 10 K élevée), sous-refroidissement, T. évaporation, T. condensation, surchauffe refoulement, écart condensation/évaporation avec rapport de compression. Les tuiles sans donnée sont masquées.
+
+### Entités
 
 | Clé | Entité par défaut |
 |---|---|
@@ -92,8 +111,17 @@ Entités utilisées (ViCare, désactivées par défaut) :
 | `evaporator_liquid_temp` | `sensor.e3_vitocal_evaporator_liquid_temperature` |
 | `overheat` | `sensor.e3_vitocal_evaporator_overheat_temperature` |
 | `subcooling` | `sensor.e3_vitocal_condenser_subcooling_temperature` |
+| `compressor_inlet_pressure` / `compressor_outlet_pressure` | auto-détection ViCare (BP / HP) |
+| `compressor_inlet_temp` / `compressor_outlet_temp` | auto-détection ViCare (aspiration / refoulement) |
 
-Options : `expert_mode: true` (affiché par défaut), `show_expert_toggle: false` (masque le bouton et impose `expert_mode`).
+Options :
+
+```yaml
+expert_mode: true            # mode expert affiché par défaut
+show_expert_toggle: true     # false = masque le bouton et impose expert_mode
+refrigerant: R290            # fluide (table R290 intégrée)
+pressure_type: absolute      # ou "relative" si les pressions ViCare sont en bar relatif
+```
 
 ## Options
 
@@ -106,6 +134,8 @@ show_header: true
 show_stats: true
 expert_mode: false     # mode expert affiché par défaut
 show_expert_toggle: true
+refrigerant: R290
+pressure_type: absolute # ou relative
 device_id: abc123...   # optionnel : limite l'auto-détection à un appareil ViCare
 entities:              # optionnel : remplacer n'importe quelle entité (null = masquer)
   room_temp: sensor.sonde_de_temperature_chauffage
