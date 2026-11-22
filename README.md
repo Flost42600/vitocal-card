@@ -1,7 +1,7 @@
 # Vitocal Card
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-1.1.0-orange)
+![Version](https://img.shields.io/badge/version-1.2.0-orange)
 
 Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal** via l'intégration officielle **ViCare** de Home Assistant.
 
@@ -69,6 +69,32 @@ La vitesse du ventilateur suit la modulation du compresseur (ou puissance / `max
 
 Chaque élément est cliquable et ouvre la fenêtre de l'entité dans HA.
 
+## Mode expert (circuit frigorifique)
+
+![Mode expert](images/expert.png)
+
+Le bouton **Expert** dans l'en-tête de la grande carte affiche les données du circuit frigorifique. Le choix est mémorisé dans le navigateur.
+
+- Sur le schéma : surchauffe (côté aspiration), température liquide évaporateur (après détendeur), température liquide condenseur (avant détendeur), sous-refroidissement si disponible.
+- Une rangée de tuiles **Circuit frigorifique** :
+  - **Surchauffe** avec diagnostic : < 2 K faible (risque de retour liquide), 2–10 K normale, > 10 K élevée (manque de fluide ?)
+  - **Liquide évaporateur**, avec l'écart par rapport à l'air extérieur
+  - **Liquide condenseur**, avec l'écart par rapport au départ d'eau
+  - **HP / BP** et rapport de compression (si les deux pressions sont activées)
+  - **ΔT compresseur** (sortie − entrée)
+  - **Sous-refroidissement** (si l'entité existe)
+
+Entités utilisées (ViCare, désactivées par défaut) :
+
+| Clé | Entité par défaut |
+|---|---|
+| `liquid_temp` | `sensor.e3_vitocal_condenser_liquid_temperature` |
+| `evaporator_liquid_temp` | `sensor.e3_vitocal_evaporator_liquid_temperature` |
+| `overheat` | `sensor.e3_vitocal_evaporator_overheat_temperature` |
+| `subcooling` | `sensor.e3_vitocal_condenser_subcooling_temperature` |
+
+Options : `expert_mode: true` (affiché par défaut), `show_expert_toggle: false` (masque le bouton et impose `expert_mode`).
+
 ## Options
 
 ```yaml
@@ -78,6 +104,8 @@ dhw_threshold: 40      # °C : au-dessus, le départ est considéré comme une c
 max_power: 4500        # W : puissance max onduleur, pour estimer la modulation
 show_header: true
 show_stats: true
+expert_mode: false     # mode expert affiché par défaut
+show_expert_toggle: true
 device_id: abc123...   # optionnel : limite l'auto-détection à un appareil ViCare
 entities:              # optionnel : remplacer n'importe quelle entité (null = masquer)
   room_temp: sensor.sonde_de_temperature_chauffage
@@ -87,7 +115,7 @@ entities:              # optionnel : remplacer n'importe quelle entité (null = 
 
 ### Clés d'entités disponibles
 
-`climate`, `water_heater`, `compressor`, `compressor_phase`, `circulation_pump`, `frost_protection`, `one_time_charge`, `dhw_charging`, `dhw_active`, `outside_temp`, `primary_supply`, `secondary_supply`, `supply_temp`, `return_temp`, `dhw_temp`, `dhw_target`, `dhw_mode`, `flow`, `pressure`, `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today`, `compressor_hours`, `compressor_starts`, `heating_rod_hours`, `room_temp`, `condensation_protection`, `compressor_modulation`, `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_outlet_pressure`, `compressor_inlet_pressure`, `liquid_temp`, `pump_rotation`.
+`climate`, `water_heater`, `compressor`, `compressor_phase`, `circulation_pump`, `frost_protection`, `one_time_charge`, `dhw_charging`, `dhw_active`, `outside_temp`, `primary_supply`, `secondary_supply`, `supply_temp`, `return_temp`, `dhw_temp`, `dhw_target`, `dhw_mode`, `flow`, `pressure`, `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today`, `compressor_hours`, `compressor_starts`, `heating_rod_hours`, `room_temp`, `condensation_protection`, `compressor_modulation`, `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_outlet_pressure`, `compressor_inlet_pressure`, `liquid_temp`, `evaporator_liquid_temp`, `overheat`, `subcooling`, `pump_rotation`.
 
 Ordre de résolution : `entities:` dans la carte → ID par défaut (installation de référence, E3 Vitocal 16) → auto-détection ViCare via `translation_key`.
 

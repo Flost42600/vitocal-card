@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.1.0
+ * Version 1.2.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.1.0";
+const VC_VERSION = "1.2.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -55,7 +55,10 @@ const VC_DEFAULTS = {
   compressor_outlet_temp: null,
   compressor_outlet_pressure: null,
   compressor_inlet_pressure: null,
-  liquid_temp: null,
+  liquid_temp: "sensor.e3_vitocal_condenser_liquid_temperature",
+  evaporator_liquid_temp: "sensor.e3_vitocal_evaporator_liquid_temperature",
+  overheat: "sensor.e3_vitocal_evaporator_overheat_temperature",
+  subcooling: "sensor.e3_vitocal_condenser_subcooling_temperature",
   pump_rotation: null,
   dhw_charging: null,
   dhw_active: null, // capteur optionnel (template) qui force la détection "production ECS"
@@ -97,6 +100,9 @@ const VC_DISCOVERY = {
   compressor_outlet_pressure: ["sensor", ["compressor_outlet_pressure", "hot_gas_pressure"]],
   compressor_inlet_pressure: ["sensor", ["compressor_inlet_pressure", "suction_gas_pressure"]],
   liquid_temp: ["sensor", ["condenser_liquid_temperature", "liquid_gas_temperature"]],
+  evaporator_liquid_temp: ["sensor", ["evaporator_liquid_temperature"]],
+  overheat: ["sensor", ["evaporator_overheat_temperature"]],
+  subcooling: ["sensor", ["condenser_subcooling_temperature"]],
   pump_rotation: ["sensor", ["primary_circuit_pump_rotation"]],
 };
 
@@ -292,6 +298,11 @@ function buildSVG() {
     <path d="M508 431 L526 449 M526 431 L508 449" stroke="#9aa5b1" stroke-width="2.2" stroke-linecap="round"/>
   </g>
   <text id="t_liq" class="sub" x="517" y="484" text-anchor="middle"></text>
+  <g class="xp">
+    <text id="t_sh" class="sub clickable" data-e="overheat" x="383" y="172" text-anchor="end"></text>
+    <text id="t_eliq" class="sub clickable" data-e="evaporator_liquid_temp" x="383" y="414" text-anchor="end"></text>
+    <text id="t_sc" class="sub clickable" data-e="subcooling" x="652" y="414" text-anchor="start"></text>
+  </g>
 
   <!-- ===== Circuit eau ===== -->
   ${pipe("w_ret", "M740 320 H663")}
@@ -379,6 +390,20 @@ ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120
 @keyframes ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--mc) 70%,transparent)}100%{box-shadow:0 0 0 9px transparent}}
 .badge{font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.06);color:#c9d1da;border:1px solid rgba(255,255,255,.08);display:none}
 .badge.show{display:inline-block}
+.xbtn{font:600 11.5px inherit;font-family:inherit;padding:4px 10px;border-radius:999px;cursor:pointer;background:transparent;color:#9aa3ad;border:1px dashed rgba(255,255,255,.18);transition:all .2s}
+.xbtn:hover{color:#e6e9ee}.xbtn[aria-pressed="true"]{color:#c9b3ff;border:1px solid rgba(201,179,255,.45);background:rgba(201,179,255,.1)}
+.xbtn:focus-visible{outline:2px solid #c9b3ff;outline-offset:2px}
+.xp{display:none}.expert .xp{display:inline}
+.xp text,.expert #t_liq{fill:#c9b3ff}
+.narrow .xp{display:none}
+.xpanel{display:none;padding:0 14px 14px}.expert .xpanel{display:block}
+.xph{font-size:11.5px;color:#c9b3ff;text-transform:uppercase;letter-spacing:.8px;margin:2px 2px 8px;display:flex;align-items:center;gap:8px}
+.xph::after{content:"";flex:1;height:1px;background:rgba(201,179,255,.18)}
+.xpanel .tiles{padding:0}
+.xpanel .ts{white-space:normal;line-height:1.3}
+.xpanel .tile{border-color:rgba(201,179,255,.14);background:rgba(201,179,255,.04)}
+.tile.hide{display:none}
+.st-ok{color:#6fdc8c}.st-warn{color:#ffcf70}.st-bad{color:#ff7a6b}
 .badge.warn{color:#ffcf70;border-color:rgba(255,207,112,.3);background:rgba(255,207,112,.08)}
 .badge.ice{color:#bfe3ff;border-color:rgba(191,227,255,.3);background:rgba(191,227,255,.08)}
 .badge.hot{color:#ff9f80;border-color:rgba(255,120,90,.3);background:rgba(255,120,90,.08)}
@@ -542,6 +567,7 @@ class VitocalCard extends HTMLElement {
             <span class="badge ice" id="b_frost">Hors-gel</span>
             <span class="badge warn" id="b_cond">Anti-condensation</span>
             <span class="badge hot" id="b_otc">Charge unique ECS</span>
+            <button class="xbtn" id="b_xp" aria-pressed="false" title="Afficher les données du circuit frigorifique">Expert</button>
             <span class="pill" id="h_mode"><span class="dot"></span><span id="h_mode_t">—</span></span>
           </div>
         </div>
@@ -554,7 +580,28 @@ class VitocalCard extends HTMLElement {
           <div class="tile" data-e="energy_today"><div class="tl">Aujourd'hui</div><div class="tv" id="k_en">—</div><div class="ts" id="k_en_s"></div></div>
           <div class="tile" data-e="compressor_hours"><div class="tl">Compresseur</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
         </div>
+        <div class="xpanel">
+          <div class="xph">Circuit frigorifique</div>
+          <div class="tiles">
+            <div class="tile" data-e="overheat" id="x_sh_w"><div class="tl">Surchauffe</div><div class="tv" id="x_sh">—</div><div class="ts" id="x_sh_s"></div></div>
+            <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">Sous-refroid.</div><div class="tv" id="x_sc">—</div><div class="ts">sortie condenseur</div></div>
+            <div class="tile" data-e="evaporator_liquid_temp" id="x_el_w"><div class="tl">Liquide évap.</div><div class="tv" id="x_el">—</div><div class="ts" id="x_el_s">après détendeur</div></div>
+            <div class="tile" data-e="liquid_temp" id="x_cl_w"><div class="tl">Liquide cond.</div><div class="tv" id="x_cl">—</div><div class="ts" id="x_cl_s">avant détendeur</div></div>
+            <div class="tile" data-e="compressor_outlet_pressure" id="x_p_w"><div class="tl">HP / BP</div><div class="tv" id="x_p">—</div><div class="ts" id="x_p_s"></div></div>
+            <div class="tile" data-e="compressor_outlet_temp" id="x_dt_w"><div class="tl">ΔT compresseur</div><div class="tv" id="x_dt">—</div><div class="ts" id="x_dt_s"></div></div>
+          </div>
+        </div>
       </ha-card>`;
+    const xbtn = root.getElementById("b_xp");
+    let stored = null;
+    try { stored = localStorage.getItem("vitocal-card-expert"); } catch (e) { /* stockage indisponible */ }
+    this._expert = stored != null ? stored === "1" : !!this._config.expert_mode;
+    xbtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this._expert = !this._expert;
+      try { localStorage.setItem("vitocal-card-expert", this._expert ? "1" : "0"); } catch (e) { /* ignore */ }
+      this._applyLayout(); this._update();
+    });
     root.addEventListener("click", (ev) => {
       const el = ev.composedPath().find((n) => n.dataset && n.dataset.e);
       if (!el) return;
@@ -582,6 +629,13 @@ class VitocalCard extends HTMLElement {
     r.getElementById("hdr").style.display = this._config.show_header === false ? "none" : "";
     r.getElementById("tiles").style.display = this._config.show_stats === false ? "none" : "";
     r.getElementById("h_name").textContent = this._config.title || "";
+    const xb = r.getElementById("b_xp");
+    if (xb) {
+      xb.style.display = this._config.show_expert_toggle === false ? "none" : "";
+      if (this._config.show_expert_toggle === false) this._expert = !!this._config.expert_mode;
+      xb.setAttribute("aria-pressed", this._expert ? "true" : "false");
+      r.querySelector("ha-card").classList.toggle("expert", !!this._expert);
+    }
   }
 
   /* ---------- résolution des entités ---------- */
@@ -808,7 +862,13 @@ class VitocalCard extends HTMLElement {
     this._txt("t_cp", cp != null ? `${this._f(cp, 2)} bar` : null);
     this._txt("t_mod", mod != null ? `${this._f(mod, 0)} %` : compOn && power != null ? `≈${this._f(clamp(ratio * 100, 0, 100), 0)} %` : null);
     this._txt("t_phase", phase ? (VC_PHASES[phase] || phase) : null);
-    this._txt("t_liq", this._T("liquid_temp"));
+    const xp = !!this._expert;
+    const liqC = this._n("liquid_temp");
+    this._txt("t_liq", liqC == null ? null : `${xp && !this._narrow ? "Liq. cond. " : ""}${this._f(liqC, 1)}${this._deg()}`);
+    const sh = this._n("overheat"), eliq = this._n("evaporator_liquid_temp"), sc = this._n("subcooling");
+    this._txt("t_sh", sh != null ? `Surch. ${this._f(sh, 1)} K` : null);
+    this._txt("t_eliq", eliq != null ? `Liq. évap. ${this._f(eliq, 1)} °C` : null);
+    this._txt("t_sc", sc != null ? `S-refr. ${this._f(sc, 1)} K` : null);
 
     // --- circuit eau ---
     const wOn = pumpOn;
@@ -909,6 +969,47 @@ class VitocalCard extends HTMLElement {
       const hrs = this._n("compressor_hours"), starts = this._n("compressor_starts");
       this._html("k_comp", hrs != null ? `${this._f(hrs, 0)}<small>h</small>` : "—");
       this._txt("k_comp_s", starts != null ? `${this._f(starts, 0)} dém.${hrs && starts ? ` · ${this._f(hrs / starts, 1)} h/dém.` : ""}` : "");
+    }
+    if (xp) this._updateExpert(compOn);
+  }
+
+  _updateExpert(compOn) {
+    const show = (id, v) => this._cls(id, "hide", v == null);
+    const sh = this._n("overheat"), sc = this._n("subcooling");
+    const el = this._n("evaporator_liquid_temp"), cl = this._n("liquid_temp");
+    const hp = this._n("compressor_outlet_pressure"), bp = this._n("compressor_inlet_pressure");
+    const ti = this._n("compressor_inlet_temp"), to = this._n("compressor_outlet_temp");
+    show("x_sh_w", sh); show("x_sc_w", sc); show("x_el_w", el); show("x_cl_w", cl);
+    show("x_p_w", hp ?? bp); show("x_dt_w", ti != null && to != null ? 1 : null);
+
+    if (sh != null) {
+      this._html("x_sh", `${this._f(sh, 1)}<small>K</small>`);
+      let cls = "", txt = "compresseur arrêté";
+      if (compOn) {
+        if (sh < 2) { cls = "st-bad"; txt = "faible · risque retour liquide"; }
+        else if (sh <= 10) { cls = "st-ok"; txt = "normale (2–10 K)"; }
+        else { cls = "st-warn"; txt = "élevée · manque de fluide ?"; }
+      }
+      const s = this._$("x_sh_s"); s.className = "ts " + cls; s.textContent = txt;
+    }
+    if (sc != null) this._html("x_sc", `${this._f(sc, 1)}<small>K</small>`);
+    const outT = this._n("outside_temp");
+    if (el != null) {
+      this._html("x_el", `${this._f(el, 1)}<small>°C</small>`);
+      this._txt("x_el_s", outT != null && compOn ? `${this._f(outT - el, 1)} K sous l'air ext.` : "après détendeur");
+    }
+    if (cl != null) {
+      this._html("x_cl", `${this._f(cl, 1)}<small>°C</small>`);
+      const ws = this._n("secondary_supply") ?? this._n("supply_temp");
+      this._txt("x_cl_s", ws != null && compOn ? `${cl - ws >= 0 ? "+" : ""}${this._f(cl - ws, 1)} K vs départ eau` : "avant détendeur");
+    }
+    if (hp != null || bp != null) {
+      this._html("x_p", `${hp != null ? this._f(hp, 1) : "—"} / ${bp != null ? this._f(bp, 1) : "—"}<small>bar</small>`);
+      this._txt("x_p_s", hp != null && bp != null && bp > 0 ? `rapport ${this._f(hp / bp, 1)}` : "haute / basse pression");
+    }
+    if (ti != null && to != null) {
+      this._html("x_dt", `${this._f(to - ti, 1)}<small>K</small>`);
+      this._txt("x_dt_s", `${this._f(ti, 1)} → ${this._f(to, 1)} °C`);
     }
   }
 }
