@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.4.0
+ * Version 1.5.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.4.0";
+const VC_VERSION = "1.5.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -54,6 +54,7 @@ const VC_DEFAULTS = {
   normal_temp: "number.e3_vitocal_normal_temperature",
   pv_power: "sensor.inverter_puissance_active",
   price: "sensor.garage_mesure_du_courant_prix_electricite",
+  curve_automation: "input_boolean.loi_d_eau_ia",
   // Entités ViCare désactivées par défaut — détectées automatiquement dès qu'elles sont activées
   compressor_modulation: null,
   compressor_inlet_temp: null,
@@ -409,11 +410,14 @@ function buildSVG(t = (k) => k) {
   <text id="t_ret" class="sub clickable" data-e="return_temp" x="918" y="626" text-anchor="middle"></text>
 
   <g id="room" class="clickable" data-e="climate">
-    <path class="house" d="M872 400 l10 -9 l10 9 v10 h-20z"/>
-    <text id="t_room" class="lbl" x="898" y="408">—</text>
-    <text id="t_roomt" class="sub" x="872" y="432"></text>
-    <text id="t_prog" class="sub" x="872" y="454"></text>
+    <path id="house" class="house" d="M864 420 L921 374 L978 420 V482 H864 Z"/>
+    <path class="chim" d="M952 395 V381 H962 V403"/>
+    <text id="t_room" class="lbl" x="921" y="447" text-anchor="middle">—</text>
+    <text id="t_roomt" class="sub" x="921" y="470" text-anchor="middle"></text>
+    <text id="t_prog" class="sub" x="921" y="504" text-anchor="middle"></text>
   </g>
+  <text id="t_tsup" class="sub clickable" data-e="supply_temp" x="922" y="183" text-anchor="middle"></text>
+  <text id="t_tret" class="sub clickable" data-e="return_temp" x="935" y="344" text-anchor="middle"></text>
 </svg>`;
 }
 
@@ -441,7 +445,7 @@ ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120
 .xbtn:focus-visible{outline:2px solid #c9b3ff;outline-offset:2px}
 .opt #b_xp,.opt .badge{display:none!important}
 .xp{display:none}.expert .xp{display:inline}
-.narrow .xp{display:none}
+
 .expert:not(.narrow) #t_cin,.expert:not(.narrow) #t_cout,.expert:not(.narrow) #t_cp,.expert:not(.narrow) #t_liq{display:none}
 .tag .tb{fill:rgba(20,22,28,.94);stroke:rgba(201,179,255,.42);stroke-width:1.3}
 .tag .ld{stroke:#c9b3ff;stroke-width:1.6;stroke-dasharray:3 3;fill:none;opacity:.8}
@@ -470,9 +474,11 @@ svg{width:100%;height:auto;display:block}
 .narrow .lbl{font-size:calc(10.5px * var(--k,2))}.narrow .big{font-size:calc(12px * var(--k,2))}.narrow .sub{font-size:calc(9.5px * var(--k,2))}
 .narrow text{stroke-width:calc(1.6px * var(--k,2))}
 .narrow #t_prim,.narrow #t_sec,.narrow #t_dt,.narrow #t_cin,.narrow #t_cout,.narrow #t_cp,.narrow #t_liq,.narrow #t_phase,.narrow #t_fan,
-.narrow #t_dhwt,.narrow #t_dhwm,.narrow #t_press,.narrow #t_roomt,.narrow #t_prog,.narrow #room .house{visibility:hidden}
+.narrow #t_dhwt,.narrow #t_dhwm,.narrow #t_press,.narrow #t_prog{visibility:hidden}
 .narrow #t_room{font-size:calc(9.5px * var(--k,2))}
-.narrow #room{transform:translate(-26px,34px)}
+.narrow #t_room{font-size:calc(10.5px * var(--k,2))}.narrow #t_roomt{font-size:calc(8.5px * var(--k,2))}
+.narrow .tag .tv1,.narrow .tag .tv2,.narrow .tag .tv3{font-size:calc(9.5px * var(--k,2))}.narrow .tag .tt{display:none}
+.narrow .tag text{stroke-width:0}
 .narrow #t_dhw{transform:translateX(-4px)}
 .narrow #t_out{transform:translate(22px,-36px)}.narrow .thermo,.narrow .thermo-bulb{visibility:hidden}
 .narrow .tiles{grid-template-columns:repeat(3,1fr);padding:4px 10px 12px}.narrow .tv{font-size:18px}.narrow .tile{padding:8px 10px}
@@ -558,7 +564,8 @@ text{paint-order:stroke;stroke:#16191d;stroke-width:4px;stroke-linejoin:round;fo
 #vessel{transition:fill .5s}
 
 /* plancher */
-.house{fill:none;stroke:#9aa3ad;stroke-width:1.8;stroke-linejoin:round}
+.house{fill:rgba(255,255,255,.035);stroke:var(--hc,#9aa3ad);stroke-width:2.2;stroke-linejoin:round;transition:stroke .6s}
+.chim{fill:none;stroke:var(--hc,#9aa3ad);stroke-width:2.2;stroke-linejoin:round}
 #floorbox{transition:stroke .6s,filter .6s}
 #floor.on #floorbox{stroke:var(--flc);filter:drop-shadow(0 0 8px color-mix(in srgb,var(--flc) 55%,transparent))}
 .wave{fill:none;stroke:var(--wvc,#ff8a3d);stroke-width:3;stroke-linecap:round;opacity:0}
@@ -676,8 +683,9 @@ class VitocalCard extends HTMLElement {
         const narrow = w > 0 && w < 640;
         card.classList.toggle("narrow", narrow);
         card.classList.toggle("vnarrow", w > 0 && w < 360);
-        card.style.setProperty("--k", (1240 / Math.max(w - 12, 200)).toFixed(3));
-        if (narrow !== this._narrow) { this._narrow = narrow; this._update(); }
+        this._k = 1240 / Math.max(w - 12, 200);
+        card.style.setProperty("--k", this._k.toFixed(3));
+        if (narrow !== this._narrow || (narrow && Math.abs((this._kPrev || 0) - this._k) > 0.15)) { this._narrow = narrow; this._kPrev = this._k; this._update(); }
       });
       this._ro.observe(card);
     }
@@ -983,12 +991,19 @@ class VitocalCard extends HTMLElement {
     floor.classList.toggle("cool", fOn && compOn && cooling);
     floor.style.setProperty("--flc", wSup);
     floor.style.setProperty("--wvc", cooling ? "#7fe3ff" : "#ff9a4d");
-    this._txt("t_sup", sup != null ? `${this._f(sup, 1)}${this._deg()}` : null);
-    this._txt("t_ret", ret != null ? `${this._f(ret, 1)}${this._deg()}` : null);
+    const supTxt = sup != null ? `${this._f(sup, 1)}${this._deg()}` : null, retTxt = ret != null ? `${this._f(ret, 1)}${this._deg()}` : null;
+    const tankLbl = wOn && toTank;
+    this._txt("t_sup", tankLbl ? null : supTxt);
+    this._txt("t_ret", tankLbl ? null : retTxt);
+    this._txt("t_tsup", tankLbl ? supTxt : null);
+    this._txt("t_tret", tankLbl ? retTxt : null);
 
     const room = this._n("room_temp") ?? (ca.current_temperature != null ? Number(ca.current_temperature) : null);
     this._txt("t_room", room != null ? `${this._f(room, 1)}${this._deg()}` : "—");
-    this._txt("t_roomt", tgt != null ? this._t("setpoint", { t: this._f(Number(tgt), tgt % 1 ? 1 : 0) }) : null);
+    const tgtTxt = tgt != null ? this._f(Number(tgt), tgt % 1 ? 1 : 0) : null;
+    this._txt("t_roomt", tgtTxt != null ? (this._narrow ? `→ ${tgtTxt}°` : this._t("setpoint", { t: tgtTxt })) : null);
+    const dRoom = room != null && tgt != null ? room - Number(tgt) : null;
+    this._var("room", "--hc", dRoom == null ? "#9aa3ad" : dRoom > 0.5 ? "#ff9a4d" : dRoom < -0.5 ? "#64b5f6" : "#6fdc8c");
     this._txt("t_prog", progTxt);
 
     // --- tuiles ---
@@ -1043,6 +1058,8 @@ class VitocalCard extends HTMLElement {
     if (hp != null) { R.tCond = satT(table, hp + off); R.tCondSrc = "hp"; }
     else if (tLiq != null && scS != null) { R.tCond = tLiq + scS; R.tCondSrc = "sc"; }
     R.hpCalc = hp == null && R.tCond != null ? satP(table, R.tCond) - off : null;
+    // sans HP ni sous-refroidissement : le liquide condenseur donne une borne basse de la condensation
+    R.hpMin = hp == null && R.tCond == null && tLiq != null ? satP(table, tLiq) - off : null;
     // aspiration
     R.tSuc = tSucM != null ? tSucM : R.tEvap != null && shS != null ? R.tEvap + shS : null;
     R.tSucCalc = tSucM == null && R.tSuc != null;
@@ -1057,12 +1074,22 @@ class VitocalCard extends HTMLElement {
     const g = this._$("tag_" + key);
     if (!g) return;
     lines = lines.filter(Boolean);
+    if (this._narrow) lines = lines.filter((l) => !l.long).slice(0, 2);
     if (!lines.length) { g.classList.add("hide"); return; }
     g.classList.remove("hide");
     const S = { TL: [282, 186, true, 440, 130], TR: [566, 186, true, 592, 130], BL: [284, 186, false, 440, 440], BR: [560, 172, false, 596, 440] }[slot];
-    const [bx, w, top, lx, py] = S;
-    const h = 26 + 19 * lines.length;
-    const by = top ? 112 - h : 458;
+    let [bx, w, top, lx, py] = S;
+    let h = 26 + 19 * lines.length, by = top ? 112 - h : 458, lh = 19, tx = 11, ty0 = 38;
+    if (this._narrow) {
+      const fs = 9.5 * (this._k || 2.5);
+      lh = fs * 1.22; tx = fs * 0.45; ty0 = fs * 1.15;
+      w = Math.max(...lines.map((l) => (l.n || l.t).length)) * fs * 0.56 + 2 * tx;
+      h = lh * lines.length + fs * 0.55;
+      const left = slot === "TL" || slot === "BL";
+      bx = left ? Math.max(4, (slot === "TL" ? 470 : 478) - w) : slot === "TR" ? 564 : 556;
+      by = top ? Math.max(2, 116 - h) : 456;
+      lx = left ? Math.min(lx, bx + w - 14) : Math.max(lx, bx + 14);
+    }
     const r = g.querySelector(".tb");
     r.setAttribute("x", bx); r.setAttribute("y", by); r.setAttribute("width", w); r.setAttribute("height", h);
     g.querySelector(".ld").setAttribute("d", top ? `M${lx} ${by + h} V${py}` : `M${lx} ${py} V${by}`);
@@ -1071,9 +1098,9 @@ class VitocalCard extends HTMLElement {
     ["tv1", "tv2", "tv3"].forEach((c, i) => {
       const t = g.querySelector("." + c);
       const ln = lines[i];
-      t.setAttribute("x", bx + 11); t.setAttribute("y", by + 38 + 19 * i);
+      t.setAttribute("x", bx + tx); t.setAttribute("y", by + ty0 + lh * i);
       if (!ln) { t.textContent = ""; return; }
-      t.textContent = ln.t; t.classList.toggle("dim", !!ln.dim);
+      t.textContent = this._narrow && ln.n ? ln.n : ln.t; t.classList.toggle("dim", !!ln.dim);
     });
     if (entity) g.dataset.e = entity; else delete g.dataset.e;
   }
@@ -1081,28 +1108,32 @@ class VitocalCard extends HTMLElement {
   _updateExpert(compOn, rev) {
     const R = this._refrig();
     const f1 = (v) => this._f(v, 1);
-    const L = (t, dim) => ({ t, dim });
+    const L = (t, dim, n, long) => ({ t, dim, n, long });
     const has = (k) => this._eid(k) && this._st(k);
+    const f0 = (v) => this._f(v, 1);
 
     // --- étiquettes positionnées sur le cycle ---
     const suc = [
-      R.bp != null ? L(`${this._t("l_bp")} ${f1(R.bp)} bar`) : R.bpCalc != null ? L(`${this._t("l_bp")} ≈ ${f1(R.bpCalc)} bar`, true) : null,
-      R.tEvap != null ? L(`${this._t("l_tevap")} ${f1(R.tEvap)} °C`, R.tEvapSrc !== "bp") : null,
-      R.tSuc != null || R.sh != null ? L([R.tSuc != null ? `${this._t("l_asp")} ${R.tSucCalc ? "≈ " : ""}${f1(R.tSuc)} °C` : null, R.sh != null ? `${this._t("l_sh")} ${f1(R.sh)} K` : null].filter(Boolean).join(" · ")) : null,
+      R.bp != null ? L(`${this._t("l_bp")} ${f1(R.bp)} bar`, false, `${this._t("l_bp")} ${f0(R.bp)} bar`) : R.bpCalc != null ? L(`${this._t("l_bp")} ≈ ${f1(R.bpCalc)} bar`, true, `${this._t("l_bp")} ≈${f0(R.bpCalc)} bar`) : null,
+      R.tEvap != null ? L(`${this._t("l_tevap")} ${f1(R.tEvap)} °C`, R.tEvapSrc !== "bp", null, true) : null,
+      R.tSuc != null || R.sh != null ? L([R.tSuc != null ? `${this._t("l_asp")} ${R.tSucCalc ? "≈ " : ""}${f1(R.tSuc)} °C` : null, R.sh != null ? `${this._t("l_sh")} ${f1(R.sh)} K` : null].filter(Boolean).join(" · "), false, R.sh != null ? `${this._t("l_sh")} ${f0(R.sh)} K` : null) : null,
     ];
     const dis = [
-      R.hp != null ? L(`${this._t("l_hp")} ${f1(R.hp)} bar`) : R.hpCalc != null ? L(`${this._t("l_hp")} ≈ ${f1(R.hpCalc)} bar`, true) : null,
-      R.tCond != null ? L(`${this._t("l_tcond")} ${f1(R.tCond)} °C`, R.tCondSrc !== "hp") : null,
-      R.tDis != null ? L(`${this._t("l_dis")} ${f1(R.tDis)} °C`) : null,
+      R.hp != null ? L(`${this._t("l_hp")} ${f1(R.hp)} bar`, false, `${this._t("l_hp")} ${f0(R.hp)} bar`)
+        : R.hpCalc != null ? L(`${this._t("l_hp")} ≈ ${f1(R.hpCalc)} bar`, true, `${this._t("l_hp")} ≈${f0(R.hpCalc)} bar`)
+        : R.hpMin != null ? L(`${this._t("l_hp")} ≥ ${f1(R.hpMin)} bar`, true, `${this._t("l_hp")} ≥${f0(R.hpMin)} bar`) : null,
+      R.tCond != null ? L(`${this._t("l_tcond")} ${f1(R.tCond)} °C`, R.tCondSrc !== "hp", `${f0(R.tCond)} °C`)
+        : R.hpMin != null ? L(`${this._t("l_tcond")} ≥ ${f1(R.tLiq)} °C`, true, null, true) : null,
+      R.tDis != null ? L(`${this._t("l_dis")} ${f1(R.tDis)} °C`, false, `${f0(R.tDis)} °C`) : null,
     ];
     const liq = [
-      R.tLiq != null ? L(`${f1(R.tLiq)} °C`) : null,
-      R.sc != null ? L(`${this._t("l_sr")} ${f1(R.sc)} K${R.scS == null ? " (calc.)" : ""}`) : null,
+      R.tLiq != null ? L(`${f1(R.tLiq)} °C`, false, `${f0(R.tLiq)} °C`) : null,
+      R.sc != null ? L(`${this._t("l_sr")} ${f1(R.sc)} K${R.scS == null ? " (calc.)" : ""}`, false, `${this._t("l_sr")} ${f0(R.sc)} K`) : null,
     ];
     const outT = this._n("outside_temp");
     const expL = [
-      R.tEl != null ? L(`${f1(R.tEl)} °C`) : null,
-      !compOn || R.tEl == null ? null
+      R.tEl != null ? L(`${f1(R.tEl)} °C`, false, `${f0(R.tEl)} °C`) : null,
+      !compOn || R.tEl == null || this._narrow ? null
         : rev ? (this._n("return_temp") != null ? L(this._t("below_ret", { d: f1(this._n("return_temp") - R.tEl) }), true) : null)
         : outT != null ? L(this._t("below_air", { d: f1(outT - R.tEl) }), true) : null,
     ];
@@ -1169,6 +1200,11 @@ const VC_I18N = {
     sat_at: "saturation à {p} bar", te_liq: "≈ liquide évap. · BP ≈ {p} bar", tc_sc: "liquide + SR · HP ≈ {p} bar",
     m_out: "Ext.", m_sup: "Départ", m_dhw: "Ballon", m_pow: "Élec.", sh_heat: "Chauffage", sh_dhw: "ECS", sh_dhwc: "ECS · circ.", sh_cool: "Froid",
     sugg_head: "Suggestion",
+    st_auto: "Courbe pilotée par une automatisation ({e} activé) : suggestion en pause.",
+    raw_hist: "Historique brut utilisé pour : {e} (pas de statistiques long terme, {d} j max). Ajoute un state_class pour garder un historique complet.",
+    dly_title: "Consommation et température extérieure", dly_sub: "Électricité PAC par jour et température extérieure moyenne du jour",
+    t_mean: "T° ext. moyenne (°C)", t_mean_s: "T° moy.", y_kwh_d: "kWh/jour",
+    dly_stats: "{k} kWh/jour en moyenne pour {t} °C de moyenne extérieure",
     tab_schema: "Schéma", tab_opt: "Optimisation", loading: "Chargement de l'historique…", refresh: "Actualiser",
     updated: "Mis à jour à {t}", d: "{n} j",
     curve_title: "Loi d'eau", curve_sub: "Température de départ selon l'extérieur, compresseur en chauffage (moyennes horaires)",
@@ -1222,6 +1258,11 @@ const VC_I18N = {
     sat_at: "saturation at {p} bar", te_liq: "≈ evap. liquid · LP ≈ {p} bar", tc_sc: "liquid + SC · HP ≈ {p} bar",
     m_out: "Out", m_sup: "Flow", m_dhw: "Tank", m_pow: "Elec.", sh_heat: "Heating", sh_dhw: "DHW", sh_dhwc: "DHW · circ.", sh_cool: "Cooling",
     sugg_head: "Recommendation",
+    st_auto: "Curve driven by an automation ({e} is on): recommendation paused.",
+    raw_hist: "Raw history used for: {e} (no long-term statistics, {d} days max). Add a state_class to keep full history.",
+    dly_title: "Consumption and outdoor temperature", dly_sub: "Heat pump electricity per day and average outdoor temperature of the day",
+    t_mean: "Avg outdoor temp. (°C)", t_mean_s: "Avg temp.", y_kwh_d: "kWh/day",
+    dly_stats: "{k} kWh/day on average for an average outdoor temperature of {t} °C",
     tab_schema: "Diagram", tab_opt: "Optimization", loading: "Loading history…", refresh: "Refresh",
     updated: "Updated at {t}", d: "{n} d",
     curve_title: "Heating curve", curve_sub: "Flow temperature vs outdoor temperature while heating (hourly means)",
@@ -1311,7 +1352,7 @@ function vcPlot(o) {
   for (const t of yt.ticks) g += `<line class="gl" x1="${m.l}" x2="${m.l + pw}" y1="${sy(t)}" y2="${sy(t)}"/><text class="tk" x="${m.l - 7}" y="${sy(t) + 4}" text-anchor="end">${fy(t)}</text>`;
   if (cats) {
     const every = Math.max(1, Math.ceil(cats.length / Math.max(2, Math.min(o.x.maxLabels || 10, Math.floor(pw / (o.x.labelW || 46))))));
-    cats.forEach((c, i) => { if (i % every === 0 || (i === cats.length - 1 && i % every >= every / 2)) g += `<text class="tk" x="${sx(i)}" y="${m.t + ph + 17}" text-anchor="middle">${c}</text>`; });
+    cats.forEach((c, i) => { if (i % every === 0) g += `<text class="tk" x="${sx(i)}" y="${m.t + ph + 17}" text-anchor="middle">${c}</text>`; });
   } else {
     const fx = o.x.fmt || ((v) => String(v));
     for (const t of xt.ticks) g += `<line class="gl gx" x1="${sx(t)}" x2="${sx(t)}" y1="${m.t}" y2="${m.t + ph}"/><text class="tk" x="${sx(t)}" y="${m.t + ph + 17}" text-anchor="middle">${fx(t)}</text>`;
@@ -1321,6 +1362,29 @@ function vcPlot(o) {
   if (o.y.label) g += `<text class="al" x="12" y="${m.t + ph / 2}" text-anchor="middle" transform="rotate(-90 12 ${m.t + ph / 2})">${o.y.label}</text>`;
   const ctx = { sx, sy, m, pw, ph, bw: cats ? pw / cats.length : 0, y0: sy(Math.max(yt.lo, Math.min(0, yt.hi))), xt, yt };
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"${o.aria ? ` aria-label="${o.aria}"` : ""}><g>${g}</g>${o.layers(ctx)}</svg>`;
+}
+/* historique brut -> moyennes horaires pondérées dans le temps */
+function vcResampleHourly(rows, t0, t1) {
+  const pts = (rows || []).map((r) => [vcTs(r.lu ?? r.last_updated ?? r.lc ?? r.last_changed), parseFloat(r.s ?? r.state)])
+    .filter(([t, v]) => isFinite(t) && isFinite(v)).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  if (!pts.length) return out;
+  const H = 3600000;
+  const acc = new Map();
+  for (let i = 0; i < pts.length; i++) {
+    let a = Math.max(pts[i][0], t0);
+    const b = Math.min(i + 1 < pts.length ? pts[i + 1][0] : t1, t1);
+    const v = pts[i][1];
+    while (a < b) {
+      const h0 = Math.floor(a / H) * H, e = Math.min(b, h0 + H);
+      const c = acc.get(h0) || [0, 0];
+      c[0] += v * (e - a); c[1] += e - a;
+      acc.set(h0, c);
+      a = e;
+    }
+  }
+  for (const [h0, [sv, sw]] of [...acc.entries()].sort((x, y) => x[0] - y[0])) if (sw > 600000) out.push({ start: h0, mean: sv / sw });
+  return out;
 }
 const vcPath = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join("");
 const vcEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1512,7 +1576,17 @@ const VcOptMixin = {
     ]);
     const metaUnit = {};
     for (const mm of meta || []) metaUnit[mm.statistic_id] = mm.statistics_unit_of_measurement;
-    return { at: Date.now(), days, start: start.getTime(), hourly, daily, monthly, yearDaily, hist, metaUnit };
+    // capteurs sans statistiques long terme : repli sur l'historique brut (rétention du recorder)
+    const missing = ids(hourlyKeys).filter((sid) => !hourly[sid] || !hourly[sid].length);
+    const rawHist = [];
+    if (missing.length) {
+      const raw = await call({ type: "history/history_during_period", start_time: start.toISOString(), end_time: now.toISOString(), entity_ids: missing, minimal_response: true, no_attributes: true, significant_changes_only: false }).catch(() => ({}));
+      for (const sid of missing) {
+        const rs = vcResampleHourly(raw[sid], start.getTime(), now.getTime());
+        if (rs.length) { hourly[sid] = rs; rawHist.push({ sid, days: Math.round((now.getTime() - rs[0].start) / 86400000) }); }
+      }
+    }
+    return { at: Date.now(), days, start: start.getTime(), hourly, daily, monthly, yearDaily, hist, metaUnit, rawHist };
   },
 
   /* indexe des séries statistiques par horodatage */
@@ -1589,6 +1663,11 @@ const VcOptMixin = {
     const today0 = new Date(); today0.setHours(0, 0, 0, 0);
     const fullDays = dayKeys.filter((t) => t < today0.getTime());
 
+    // consommation journalière et température moyenne
+    A.daily = fullDays.filter((t) => dHeat.has(t) || dDhw.has(t) || dOut.has(t)).map((t) => ({
+      t, out: dOut.get(t) ?? null, heat: Math.max(0, dHeat.get(t) || 0), dhw: A.sigSrc === "heating" ? Math.max(0, dDhw.get(t) || 0) : 0,
+    }));
+    A.rawHist = D.rawHist || [];
     // signature
     A.sig = fullDays.filter((t) => dOut.has(t) && dHeat.has(t)).map((t) => ({ t, x: dOut.get(t), y: Math.max(0, dHeat.get(t)) }));
     const sigFit = A.sig.filter((p) => p.x < 15 && p.y > 0.3).map((p) => [p.x, p.y]);
@@ -1656,11 +1735,11 @@ const VcOptMixin = {
     const base = Number(cfg.hdd_base) || 17;
     A.months = months.map((t) => {
       const d = new Date(t);
-      let dju = 0;
-      for (const [k, v] of yOut) { const dd = new Date(k); if (dd.getFullYear() === d.getFullYear() && dd.getMonth() === d.getMonth()) dju += Math.max(0, base - v); }
+      let dju = 0, ts = 0, tn = 0;
+      for (const [k, v] of yOut) { const dd = new Date(k); if (dd.getFullYear() === d.getFullYear() && dd.getMonth() === d.getMonth()) { dju += Math.max(0, base - v); ts += v; tn++; } }
       const heat = Math.max(0, mH.get(t) || 0), dhw = Math.max(0, mD.get(t) || 0), cool = Math.max(0, mC.get(t) || 0);
       const split = mH.size || mD.size;
-      return { t, heat: split ? heat : Math.max(0, mT.get(t) || 0), dhw, cool, dju, split };
+      return { t, heat: split ? heat : Math.max(0, mT.get(t) || 0), dhw, cool, dju, split, tmean: tn ? ts / tn : null };
     });
 
     // ---- moteur de suggestion ----
@@ -1671,6 +1750,11 @@ const VcOptMixin = {
   _optSuggest(A, devPts, days) {
     const c = A.curve, S = { reasons: [], status: "insufficient" };
     if (c.slope == null || c.shift == null) { S.status = "noentity"; return S; }
+    if (this._eid("curve_automation") && this._on("curve_automation")) {
+      const st = this._st("curve_automation");
+      S.status = "auto"; S.autoName = (st && st.attributes.friendly_name) || this._eid("curve_automation");
+      return S;
+    }
     const now = Date.now();
     if (A.lastChange) {
       const since = (now - A.lastChange) / 86400000;
@@ -1797,8 +1881,10 @@ const VcOptMixin = {
     this._wCurve = Math.round(twoCols ? (cw - 30) * 0.57 : cw - 22);
     el.innerHTML = `
       ${A.missing.length ? `<div class="onote" style="padding:4px 0 10px;text-align:left">${t("nodata", { e: A.missing.join(", ") })}</div>` : ""}
+      ${A.rawHist.length ? `<div class="onote" style="padding:0 2px 10px;text-align:left">${t("raw_hist", { e: A.rawHist.map((r) => r.sid).join(", "), d: Math.max(...A.rawHist.map((r) => r.days)) })}</div>` : ""}
       <div class="opanel wide">${this._optCurvePanel(A)}</div>
       <div class="ogrid" style="margin-top:12px">
+        <div class="opanel wide">${this._optDlyPanel(A)}</div>
         <div class="opanel">${this._optSigPanel(A)}</div>
         <div class="opanel">${this._optCopPanel(A)}</div>
         <div class="opanel">${this._optCycPanel(A)}</div>
@@ -1846,6 +1932,7 @@ const VcOptMixin = {
     // boîte de suggestion
     let head = "", cls = "", extra = "";
     if (S.status === "noentity") { head = t("st_noentity"); cls = "wait"; }
+    else if (S.status === "auto") { head = t("st_auto", { e: S.autoName }); cls = "wait"; }
     else if (S.status === "wait") { head = (S.since || 0) < 1 ? t("st_wait0", { r: S.waitDays }) : t("st_wait", { d: this._f(S.since, 0), r: S.waitDays }); cls = "wait"; }
     else if (S.status === "insufficient") { head = t("st_insufficient", { h: A.heatHours }); cls = "wait"; }
     else if (S.status === "ok") { head = t("st_ok"); cls = "ok"; }
@@ -1878,6 +1965,49 @@ const VcOptMixin = {
           <div class="cur">${t("r_one")}</div>${since}
         </div>
       </div>`;
+  },
+
+  _optDlyPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 1) => this._f(v, d);
+    const Dl = A.daily.slice(-this._optDays);
+    if (Dl.length < 2) return `<div class="ot">${t("dly_title")}</div><div class="onote">${t("nodata_short")}</div>`;
+    const lang = vcLang(this._hass, this._config);
+    const cats = Dl.map((d) => new Date(d.t).toLocaleDateString(lang, { day: "numeric", month: "numeric" }));
+    const hasDhw = Dl.some((d) => d.dhw > 0);
+    const tipOf = (d, i) => `${cats[i]}${d.out != null ? ` · ${t("t_mean_s")} ${f(d.out)} °C` : ""}\n${t("heating")}: ${f(d.heat)} kWh${hasDhw ? `\n${t("dhw")}: ${f(d.dhw)} kWh` : ""}\n${t("total")}: ${f(d.heat + d.dhw)} kWh`;
+    const W = this._wWide || 900;
+    const bars = vcPlot({
+      w: W, h: 190, aria: t("dly_title"), x: { cats, maxLabels: 16 },
+      y: { min: 0, max: Math.max(1, ...Dl.map((d) => d.heat + d.dhw)) * 1.12, label: t("y_kwh_d"), n: 4 },
+      layers: ({ sx, sy, bw, y0, m, ph }) => Dl.map((d, i) => {
+        const w = Math.max(3, Math.min(30, bw - 3)), x = sx(i) - w / 2, tip = tipOf(d, i);
+        let s = `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+        const hTop = sy(d.heat);
+        s += vcBar(x, hTop, w, y0 - hTop, VC_SERIES.heating, tip, !(hasDhw && d.dhw > 0));
+        if (hasDhw && d.dhw > 0) { const top = sy(d.heat + d.dhw); s += vcBar(x, top, w, Math.max(0, hTop - top - (d.heat > 0 ? 2 : 0)), VC_SERIES.dhw, tip, true); }
+        return s;
+      }).join(""),
+    });
+    const outs = Dl.map((d) => d.out).filter((v) => v != null);
+    const line = outs.length < 2 ? "" : vcPlot({
+      w: W, h: 140, aria: t("t_mean"), x: { cats, maxLabels: 16 },
+      y: { min: Math.min(0, ...outs) - 1, max: Math.max(...outs) + 1, label: "°C", n: 4 },
+      layers: ({ sx, sy, bw, m, ph }) => {
+        const pts = Dl.map((d, i) => (d.out == null ? null : [sx(i), sy(d.out)])).filter(Boolean);
+        let s = `<path d="${vcPath(pts)}" fill="none" stroke="${VC_SERIES.neutral}" stroke-width="2"/>`;
+        Dl.forEach((d, i) => {
+          const tip = tipOf(d, i);
+          s += `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+          if (d.out != null) s += `<circle class="dotv" cx="${sx(i)}" cy="${sy(d.out)}" r="4" fill="${VC_SERIES.neutral}" pointer-events="none"/>`;
+        });
+        return s;
+      },
+    });
+    const kAvg = vcMean(Dl.map((d) => d.heat + d.dhw)), tAvg = vcMean(outs);
+    const legend = `<div class="leg"><span><i style="background:${VC_SERIES.heating}"></i>${t("heating")}</span>${hasDhw ? `<span><i style="background:${VC_SERIES.dhw}"></i>${t("dhw")}</span>` : ""}</div>`;
+    return `<div class="ot">${t("dly_title")}</div><div class="os">${t("dly_sub")}</div>${legend}${bars}
+      ${line ? `<div class="os" style="margin:6px 0 0">${t("t_mean")}</div>${line}` : ""}
+      ${kAvg != null && tAvg != null ? `<div class="ostat">${t("dly_stats", { k: f(kAvg), t: f(tAvg) })}</div>` : ""}`;
   },
 
   _optScatter(pts, reg, o) {
@@ -2020,10 +2150,13 @@ const VcOptMixin = {
       }).join(""),
     });
     const legend = `<div class="leg">${series.map(([, n, col]) => `<span><i style="background:${col}"></i>${t(n)}</span>`).join("")}</div>`;
+    const tm = M.some((m) => m.tmean != null)
+      ? `<div class="djurow" style="grid-template-columns:repeat(${M.length},1fr)">${M.map((m) => `<span>${m.tmean != null ? `${this._f(m.tmean, 1)}°` : "—"}</span>`).join("")}</div><div class="omuted djulab" style="text-align:right;margin:2px 0 6px">${t("t_mean_s")}</div>`
+      : "";
     const dju = M.some((m) => m.dju > 0)
       ? `<div class="djurow" style="grid-template-columns:repeat(${M.length},1fr)">${M.map((m, i) => `<span title="${t("kwh_dju")}">${m.dju >= 50 ? this._f(tot[i] / m.dju, 2) : "—"}</span>`).join("")}</div><div class="omuted djulab" style="text-align:right;margin-top:2px">${t("kwh_dju")}</div>`
       : "";
-    return `<div class="ot">${t("mon_title")}</div><div class="os">${t("mon_sub", { p: price != null ? `${this._f(price, 3)} €` : "—" })}</div>${legend}${chart}${dju}`;
+    return `<div class="ot">${t("mon_title")}</div><div class="os">${t("mon_sub", { p: price != null ? `${this._f(price, 3)} €` : "—" })}</div>${legend}${chart}${tm}${dju}`;
   },
 };
 

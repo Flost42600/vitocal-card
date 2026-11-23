@@ -12,9 +12,9 @@ Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal**, basée sur l
 
 ## Fonctions
 
-- **Schéma animé** : unité extérieure, circuit frigorifique, pompe, vanne 3 voies, ballon ECS, plancher chauffant/rafraîchissant.
+- **Schéma animé** : maison avec température ambiante et consigne (couleur selon le confort), températures départ/retour sur le circuit actif (plancher ou ballon ECS), unité extérieure, circuit frigorifique, pompe, vanne 3 voies, ballon ECS, plancher chauffant/rafraîchissant.
 - **Animations par mode** : chauffage plancher, production ECS, rafraîchissement (cycle inversé), dégivrage actif/passif, préparation/circulation, veille.
-- **Onglet Optimisation** : suggestion de loi d'eau avec bouton *Appliquer*, signature énergétique, COP selon la température extérieure, démarrages et cycles, PAC et solaire, bilan mensuel en kWh et €.
+- **Onglet Optimisation** : suggestion de loi d'eau avec bouton *Appliquer*, consommation journalière et température extérieure moyenne, signature énergétique, COP selon la température extérieure, démarrages et cycles, PAC et solaire, bilan mensuel en kWh et €.
 - **Mode expert (R290)** : étiquettes positionnées sur le cycle (aspiration, refoulement, liquide, après détente), saturation calculée depuis les pressions, surchauffe et sous-refroidissement.
 - **Mini-carte** pour les tableaux de bord compacts.
 - **Auto-détection** des entités ViCare, chaque entité peut être remplacée.
@@ -58,15 +58,31 @@ Un seul paramètre change à la fois (pente ±1 pas, décalage ±2 K maximum), a
 
 ### Autres graphiques
 
+- **Consommation et température extérieure** : électricité chauffage + ECS par jour (barres empilées) avec la température extérieure moyenne du jour alignée en dessous.
 - **Signature énergétique** : kWh de chauffage par jour selon la température extérieure moyenne, droite de tendance, kWh par °C, température d'arrêt du chauffage.
 - **COP selon la température extérieure** : COP journalier (chaleur / électricité).
 - **Démarrages et cycles** : démarrages par jour, durée moyenne d'un cycle, alerte cycles courts (< 20 min).
 - **PAC et solaire** : profil horaire PAC vs production PV, part de la PAC pendant la production, créneau conseillé pour l'ECS.
 - **Bilan mensuel** : chauffage / ECS / froid en kWh, coût au prix actuel, kWh par DJU (base 17 °C).
 
+### Capteurs sans statistiques
+
+Si un capteur n'a pas de statistiques long terme (sonde d'ambiance template, puissance onduleur sans `state_class`), la carte utilise l'historique brut du recorder (10 jours par défaut) et l'indique. Pour garder tout l'historique :
+
+```yaml
+homeassistant:
+  customize:
+    sensor.sonde_de_temperature_chauffage:
+      state_class: measurement
+    sensor.e3_vitocal_16_inverter_power:
+      state_class: measurement
+```
+
+Si une automatisation pilote ta courbe de chauffe, indique son `input_boolean` dans `curve_automation` : tant qu'il est activé, la suggestion est en pause et le bouton Appliquer est masqué.
+
 ## Mode expert (R290)
 
-Bouton **Expert** dans l'en-tête. Saturation calculée avec la courbe du propane (CoolProp, −40 à 80 °C, écart < 0,05 K). Sans BP, la température liquide évaporateur sert d'évaporation et la BP est estimée (≈). Surchauffe : < 2 K faible, 2–10 K normale, > 10 K élevée. Les étiquettes changent de côté en cycle inversé.
+Bouton **Expert** dans l'en-tête. Saturation calculée avec la courbe du propane (CoolProp, −40 à 80 °C, écart < 0,05 K). Sans BP, la température liquide évaporateur sert d'évaporation et la BP est estimée (≈). Surchauffe : < 2 K faible, 2–10 K normale, > 10 K élevée. Les étiquettes changent de côté en cycle inversé et restent visibles en largeur réduite (vue Sections, téléphone) avec l'essentiel. Sans capteur HP ni sous-refroidissement, la température liquide condenseur donne une borne basse de la haute pression, affichée `HP ≥ x bar`.
 
 ## Configuration
 
@@ -81,6 +97,7 @@ show_stats: true
 show_optimization: true
 optimization_days: 30      # 14, 30 ou 90
 hdd_base: 17               # °C : base des DJU
+curve_automation: input_boolean.loi_d_eau_ia   # optionnel : met la suggestion en pause
 expert_mode: false
 show_expert_toggle: true
 refrigerant: R290

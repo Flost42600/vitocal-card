@@ -19,9 +19,9 @@ Animated Lovelace card for **Viessmann Vitocal** heat pumps, built on Home Assis
 
 ## Features
 
-- **Live animated diagram**: outdoor unit, refrigerant circuit (evaporator, compressor, condenser, expansion valve), circulation pump, 3-way valve, DHW tank and underfloor heating/cooling loop.
+- **Live animated diagram**: room temperature and setpoint in a house icon colored by comfort, flow/return temperatures shown on the active circuit (floor or DHW tank), outdoor unit, refrigerant circuit (evaporator, compressor, condenser, expansion valve), circulation pump, 3-way valve, DHW tank and underfloor heating/cooling loop.
 - **Animations per operating mode**: floor heating, DHW heating, cooling (reversed cycle), active/passive defrost, preparing/circulation, standby. Fan speed follows compressor modulation, water flow speed follows the volumetric flow.
-- **Optimization tab**: heating curve recommendation with a one-click *Apply* button, energy signature, COP vs outdoor temperature, compressor starts and cycle length, heat pump vs solar production, monthly summary in kWh and €.
+- **Optimization tab**: heating curve recommendation with a one-click *Apply* button, daily consumption vs average outdoor temperature, energy signature, COP vs outdoor temperature, compressor starts and cycle length, heat pump vs solar production, monthly summary in kWh and €.
 - **Expert mode (R290)**: refrigerant circuit state points placed on the diagram (suction, discharge, liquid line, after expansion), saturation temperatures computed from pressures, superheat and subcooling.
 - **Mini card** for compact dashboards.
 - **Auto-discovery** of ViCare entities (`translation_key`), every entity can be overridden.
@@ -87,13 +87,25 @@ The recommendation changes **one parameter at a time** (slope ±1 step, shift ±
 
 ### Other charts
 
+- **Consumption and outdoor temperature**: heating and DHW electricity per day (stacked bars) with the day's average outdoor temperature aligned underneath.
 - **Energy signature**: daily heating electricity vs average outdoor temperature, with a trend line, kWh per °C and the balance temperature (where heating stops).
 - **COP vs outdoor temperature**: daily COP (heat produced / electricity). Heat comes from `thermal_power`, or from flow × 1.163 × ΔT when that sensor is missing.
 - **Starts and cycles**: starts per day and average cycle length (two charts, no dual axis), runtime per day, short-cycling warning under 20 min.
 - **Heat pump and solar**: average hourly profile of heat pump power vs PV production, share of heat pump electricity used during PV production, and a suggestion to move DHW heating into the solar peak.
 - **Monthly summary**: heating / DHW / cooling electricity per month, cost at the current price, kWh per heating degree-day (base 17 °C).
 
-Statistics need a `state_class` on the sensors (ViCare sensors have one) and a few weeks of history for meaningful results.
+Statistics need a `state_class` on the sensors (ViCare sensors have one) and a few weeks of history for meaningful results. When a sensor has no long-term statistics (for example a template room sensor or an inverter power sensor without `state_class`), the card falls back to raw recorder history (10 days by default) and says so. To keep full history, add a `state_class`:
+
+```yaml
+homeassistant:
+  customize:
+    sensor.my_room_temperature:
+      state_class: measurement
+    sensor.vitocal_inverter_power:
+      state_class: measurement
+```
+
+If an automation drives your heating curve, set `curve_automation` to its `input_boolean`: while it is on, the recommendation is paused and the Apply button is hidden.
 
 ## Expert mode (refrigerant circuit, R290)
 
@@ -108,7 +120,7 @@ The **Expert** button in the header shows refrigerant data; the choice is rememb
 | **Liquid line** | Condenser liquid temperature, subcooling (SC) |
 | **After expansion** | Evaporator liquid temperature, gap to outdoor air (or to water return when cooling) |
 
-Labels swap sides when the cycle is reversed (cooling, defrost). Saturation uses the propane curve (CoolProp, −40 to 80 °C, ln P interpolation, error < 0.05 K). When LP is missing, the evaporator liquid temperature is used and LP is estimated (shown with ≈). Superheat is diagnosed: < 2 K low (floodback risk), 2–10 K normal, > 10 K high (low charge?).
+Labels swap sides when the cycle is reversed (cooling, defrost) and stay visible in compact width (Sections views, phones) with the key values only. Without HP or subcooling sensors, the condenser liquid temperature gives a lower bound for the condensing pressure, shown as `HP ≥ x bar`. Saturation uses the propane curve (CoolProp, −40 to 80 °C, ln P interpolation, error < 0.05 K). When LP is missing, the evaporator liquid temperature is used and LP is estimated (shown with ≈). Superheat is diagnosed: < 2 K low (floodback risk), 2–10 K normal, > 10 K high (low charge?).
 
 ## Configuration
 
@@ -123,6 +135,7 @@ show_stats: true
 show_optimization: true    # Diagram / Optimization tabs
 optimization_days: 30      # default period: 14, 30 or 90
 hdd_base: 17               # °C: base for heating degree-days
+curve_automation: input_boolean.my_curve_automation   # optional: pauses the recommendation while on
 expert_mode: false         # expert mode shown by default
 show_expert_toggle: true   # false hides the button and forces expert_mode
 refrigerant: R290
@@ -146,7 +159,7 @@ Resolution order: `entities:` in the card → default entity ID → ViCare auto-
 | Power and energy | `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today` |
 | Compressor | `compressor_hours`, `compressor_starts`, `compressor_modulation`, `heating_rod_hours` |
 | Refrigerant | `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_inlet_pressure`, `compressor_outlet_pressure`, `liquid_temp`, `evaporator_liquid_temp`, `overheat`, `subcooling` |
-| Optimization | `heating_curve_slope`, `heating_curve_shift`, `normal_temp`, `pv_power`, `price` |
+| Optimization | `heating_curve_slope`, `heating_curve_shift`, `normal_temp`, `pv_power`, `price`, `curve_automation` |
 | Other | `condensation_protection` (badge shown in cooling) |
 
 `room_temp`, `thermal_power`, `cop`, `pv_power`, `price` and `condensation_protection` are not ViCare entities: set them with `entities:`.
