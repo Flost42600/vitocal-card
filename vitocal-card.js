@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.6.0
+ * Version 1.6.1
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.6.0";
+const VC_VERSION = "1.6.1";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -56,7 +56,7 @@ const VC_DEFAULTS = {
   price: "sensor.garage_mesure_du_courant_prix_electricite",
   curve_automation: "input_boolean.loi_d_eau_ia",
   humidity: "sensor.niveau_humidite",
-  dew_point: "sensor.pac_point_de_rosee_maison", // capteur du package (moyenne des sondes) ; sinon calculé par la carte
+  dew_point: ["sensor.temperaure_point_de_rosee_chambre", "sensor.pac_point_de_rosee_maison"], // moyenne des sondes (ton capteur, ou celui du package) ; sinon calculé par la carte
   normal_cooling_temp: "number.e3_vitocal_normal_cooling_temperature",
   // Automatismes du package pac_vitocal.yaml (panneau « Automatismes »)
   auto_cond_switch: "input_boolean.protection_condensation_plancher",
@@ -64,9 +64,9 @@ const VC_DEFAULTS = {
   auto_cond_timer: "timer.pac_arret_condensation",
   auto_cond_count: "counter.pac_arrets_condensation_jour",
   auto_cond_margin: "sensor.pac_marge_rosee",
-  auto_cond_threshold: "input_number.pac_rosee_marge",
-  auto_cond_duration: "input_number.pac_condensation_duree",
-  auto_ant_switch: "input_boolean.pac_anticipation_meteo",
+  auto_cond_threshold: "input_number.pac_marge_securite_rosee",
+  auto_cond_duration: "input_number.pac_duree_arret_condensation",
+  auto_ant_switch: ["input_boolean.loi_d_eau_ia", "input_boolean.pac_anticipation_meteo"],
   auto_ant_text: "input_text.pac_anticipation_etat",
   auto_ant_bonus: "input_number.pac_anticipation_bonus",
   auto_ant_threshold: "input_number.pac_anticipation_seuil",
@@ -839,7 +839,8 @@ class VitocalCard extends HTMLElement {
     const keys = new Set([...Object.keys(VC_DEFAULTS), ...Object.keys(cfg)]);
     for (const k of keys) {
       if (k in cfg) { map[k] = cfg[k] || null; continue; }           // surcharge explicite (null/false = masqué)
-      if (exists(VC_DEFAULTS[k])) { map[k] = VC_DEFAULTS[k]; continue; }
+      const def = [].concat(VC_DEFAULTS[k] || []).find(exists); // une valeur par défaut peut être une liste : la première qui existe
+      if (def) { map[k] = def; continue; }
       const d = VC_DISCOVERY[k];
       if (d) {
         let found = null;

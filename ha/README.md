@@ -23,6 +23,25 @@ La carte Vitocal affiche l'état de ces automatismes dans le panneau **Automatis
 
 Au premier démarrage, l'automatisation « Réglages par défaut » remplit les réglages avec les valeurs conseillées. Ensuite elle ne touche plus à ce que tu as modifié.
 
+### Variante sans YAML (entrées créées dans l'interface)
+
+Les mêmes automatismes peuvent être créés depuis l'interface (Paramètres → Appareils et services → Entrées, puis Automatisations), sans package. La carte reconnaît ces noms d'entités :
+
+| Entité | Type | Valeur conseillée |
+|---|---|---|
+| `sensor.pac_marge_rosee` | entrée Modèle (capteur) : départ − point de rosée | — |
+| `input_number.pac_marge_securite_rosee` | nombre, K | 2 |
+| `input_number.pac_duree_arret_condensation` | nombre, min | 60 |
+| `timer.pac_arret_condensation` | minuterie, « restaurer » coché | 1:00:00 |
+| `counter.pac_arrets_condensation_jour` | compteur | 0 |
+| `input_text.pac_condensation_etat`, `input_text.pac_mode_avant_arret` | texte (255 / 40 car.) | vide |
+| `input_boolean.loi_d_eau_ia` | interrupteur de la loi d'eau anticipée | **off** |
+| `input_number.pac_anticipation_seuil` / `_gain` / `_max` / `_horizon` | nombres | 2 °C / 0,5 / 2 K / 2 h |
+| `input_number.pac_anticipation_bonus` | nombre −4 à 4, état interne | **0** (à régler juste après la création : un nombre créé démarre à son minimum) |
+| `input_text.pac_anticipation_etat` | texte (255 car.) | vide |
+
+Un point de rosée moyen déjà existant (par exemple une entrée Modèle sur tes sondes) peut remplacer `sensor.pac_point_de_rosee_maison` : la carte essaie d'abord `sensor.temperaure_point_de_rosee_chambre`, puis celui du package, sinon `entities: { dew_point: ... }`.
+
 ## 1. Point de rosée de la maison
 
 **Pourquoi.** En rafraîchissement, l'eau froide du plancher ne doit pas descendre au point de rosée de l'air intérieur, sinon l'humidité condense sur le sol.
@@ -55,15 +74,15 @@ Si tu avais déjà une entité de point de rosée moyen, tu peux la garder : ind
 
 | Réglage | Défaut | Effet |
 |---|---|---|
-| `input_number.pac_rosee_marge` | 2 K | plus haut = plus prudent, plus d'arrêts |
-| `input_number.pac_condensation_duree` | 60 min | durée de chaque arrêt |
+| `input_number.pac_marge_securite_rosee` | 2 K | plus haut = plus prudent, plus d'arrêts |
+| `input_number.pac_duree_arret_condensation` | 60 min | durée de chaque arrêt |
 | `input_select.pac_rosee_methode` | Moyenne | Maximum = se base sur la pièce la plus humide |
 
 ## 3. Loi d'eau anticipée (« loi d'eau IA ») — désactivée par défaut
 
 **Pourquoi.** Un plancher chauffant met 2 à 4 h à réagir. Quand un coup de froid arrive, monter un peu la loi d'eau **avant** stocke la chaleur dans la dalle au bon moment, souvent quand l'air extérieur est encore doux (meilleur COP), au lieu de courir après le froid ensuite.
 
-**Comment.** Toutes les 15 min, si `input_boolean.pac_anticipation_meteo` est activé :
+**Comment.** Toutes les 15 min, si `input_boolean.loi_d_eau_ia` est activé :
 
 1. Lecture de la prévision horaire de `weather.lezigneux` à **+2 h**.
 2. Baisse prévue = température extérieure actuelle − température prévue.
