@@ -1,0 +1,604 @@
+# =====================================================================================================
+#  PAC Viessmann Vitocal — automatismes expliqués
+#  Fichier : /config/packages/pac_vitocal.yaml   (+ /config/custom_templates/pac_rosee.jinja)
+#
+#  Contenu
+#    1. Point de rosée de la maison (moyenne des sondes) et marge par rapport au départ plancher
+#    2. Protection condensation en rafraîchissement : arrêt de la PAC 1 h quand la marge est trop faible,
+#       puis reprise automatique (amélioration de l'automatisme existant)
+#    3. Loi d'eau anticipée (« loi d'eau IA ») : bonus de décalage avant un coup de froid prévu
+#       → DÉSACTIVÉE PAR DÉFAUT (input_boolean.pac_anticipation_meteo)
+#
+#  Transparence : chaque action écrit en clair ce qu'elle fait et pourquoi
+#    - input_text.pac_condensation_etat et input_text.pac_anticipation_etat (affichés par la carte Vitocal)
+#    - Journal (logbook) : une ligne détaillée par action
+#    - Chaque automatisation a une description POURQUOI / COMMENT / RÉGLAGES, et chaque étape un alias
+#
+#  Installation
+#    configuration.yaml :
+#      homeassistant:
+#        packages: !include_dir_named packages
+#    puis redémarrer Home Assistant. Désactiver ensuite les anciennes automatisations
+#    « protection condensation » et « loi d'eau IA » pour qu'elles ne se contredisent pas avec celles-ci.
+#
+#  Entités ViCare utilisées (à adapter si tes noms diffèrent) :
+#    climate.e3_vitocal_chauffage, sensor.e3_vitocal_supply_temperature, sensor.e3_vitocal_compressor_phase,
+#    binary_sensor.e3_vitocal_pompe_de_circulation, sensor.e3_vitocal_temperature_exterieure,
+#    number.e3_vitocal_decalage_de_la_courbe_de_chauffe, weather.lezigneux
+# =====================================================================================================
+
+# -----------------------------------------------------------------------------------------------------
+#  Réglages modifiables dans l'interface (Paramètres > Appareils et services > Entrées)
+#  Valeur 0 au premier démarrage = « non réglé » : l'automatisation « valeurs par défaut » met la valeur conseillée.
+# -----------------------------------------------------------------------------------------------------
+input_number:
+  pac_rosee_marge:
+    name: "PAC · marge de sécurité rosée"
+    icon: mdi:water-alert
+    min: 0
+    max: 5
+    step: 0.5
+    unit_of_measurement: "K"
+    mode: box
+  pac_condensation_duree:
+    name: "PAC · durée d'arrêt anti-condensation"
+    icon: mdi:timer-pause-outline
+    min: 0
+    max: 180
+    step: 15
+    unit_of_measurement: "min"
+    mode: box
+  pac_anticipation_seuil:
+    name: "PAC · anticipation : baisse prévue mini"
+    icon: mdi:thermometer-chevron-down
+    min: 0
+    max: 6
+    step: 0.5
+    unit_of_measurement: "°C"
+    mode: box
+  pac_anticipation_gain:
+    name: "PAC · anticipation : bonus par °C de baisse"
+    icon: mdi:tune-variant
+    min: 0
+    max: 1.5
+    step: 0.25
+    unit_of_measurement: "K/°C"
+    mode: box
+  pac_anticipation_max:
+    name: "PAC · anticipation : bonus maximum"
+    icon: mdi:arrow-collapse-up
+    min: 0
+    max: 4
+    step: 1
+    unit_of_measurement: "K"
+    mode: box
+  pac_anticipation_horizon:
+    name: "PAC · anticipation : horizon de prévision"
+    icon: mdi:clock-fast
+    min: 0
+    max: 6
+    step: 1
+    unit_of_measurement: "h"
+    mode: box
+  # état interne : bonus actuellement ajouté au décalage de la courbe (0 = aucun)
+  pac_anticipation_bonus:
+    name: "PAC · anticipation : bonus appliqué"
+    icon: mdi:plus-circle-outline
+    min: -4
+    max: 4
+    step: 1
+    unit_of_measurement: "K"
+    mode: box
+
+input_boolean:
+  # Interrupteur de la loi d'eau anticipée. Pas de « initial » : créé à OFF, puis garde ton choix après redémarrage.
+  pac_anticipation_meteo:
+    name: "PAC · loi d'eau anticipée (prévision météo)"
+    icon: mdi:weather-snowy-heavy
+  # L'interrupteur de la protection condensation est ton entrée existante :
+  #   input_boolean.protection_condensation_plancher  (non redéfinie ici)
+
+input_select:
+  pac_rosee_methode:
+    name: "PAC · calcul du point de rosée maison"
+    icon: mdi:calculator-variant
+    options:
+      - "Moyenne"   # moyenne des pièces (choix par défaut)
+      - "Maximum"   # pièce la plus humide (plus prudent)
+
+input_text:
+  pac_condensation_etat:
+    name: "PAC · protection condensation : explication"
+    icon: mdi:information-outline
+    max: 255
+  pac_anticipation_etat:
+    name: "PAC · loi d'eau anticipée : explication"
+    icon: mdi:information-outline
+    max: 255
+  # état interne : mode de la PAC avant l'arrêt, pour le restaurer à la reprise
+  pac_mode_avant_arret:
+    name: "PAC · mode avant arrêt condensation"
+    icon: mdi:history
+    max: 40
+
+timer:
+  pac_arret_condensation:
+    name: "PAC · arrêt anti-condensation"
+    icon: mdi:timer-sand
+    restore: true   # le compte à rebours survit à un redémarrage de Home Assistant
+
+counter:
+  pac_arrets_condensation_jour:
+    name: "PAC · arrêts anti-condensation aujourd'hui"
+    icon: mdi:counter
+    step: 1
+
+# -----------------------------------------------------------------------------------------------------
+#  Capteurs calculés
+# -----------------------------------------------------------------------------------------------------
+template:
+  - sensor:
+      # Point de rosée de la maison : moyenne (ou maximum) des sondes listées dans custom_templates/pac_rosee.jinja
+      - name: "PAC point de rosée maison"
+        unique_id: pac_point_de_rosee_maison
+        default_entity_id: sensor.pac_point_de_rosee_maison
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        icon: mdi:water-thermometer
+        availability: >
+          {% from 'pac_rosee.jinja' import rosee_maison %}
+          {{ rosee_maison() != 'none' }}
+        state: >
+          {% from 'pac_rosee.jinja' import rosee_maison %}
+          {{ rosee_maison() }}
+        attributes:
+          methode: "{{ states('input_select.pac_rosee_methode') }}"
+          pieces: >
+            {% from 'pac_rosee.jinja' import rosee_pieces %}
+            {{ rosee_pieces() | from_json }}
+          nb_sondes: >
+            {% from 'pac_rosee.jinja' import rosee_pieces %}
+            {{ rosee_pieces() | from_json | count }}
+          piece_la_plus_humide: >
+            {% from 'pac_rosee.jinja' import rosee_pieces %}
+            {% set l = rosee_pieces() | from_json %}
+            {{ (l | sort(attribute='rosee', reverse=true) | first).piece if l else none }}
+          rosee_max: >
+            {% from 'pac_rosee.jinja' import rosee_pieces %}
+            {% set l = rosee_pieces() | from_json %}
+            {{ (l | map(attribute='rosee') | max) | round(1) if l else none }}
+
+      # Marge de sécurité : température de départ plancher − point de rosée maison
+      # En rafraîchissement, si elle devient trop petite, l'eau froide condense sur le sol.
+      - name: "PAC marge rosée départ"
+        unique_id: pac_marge_rosee_depart
+        default_entity_id: sensor.pac_marge_rosee
+        unit_of_measurement: "K"
+        state_class: measurement
+        icon: mdi:arrow-expand-vertical
+        availability: >
+          {{ is_number(states('sensor.e3_vitocal_supply_temperature'))
+             and is_number(states('sensor.pac_point_de_rosee_maison')) }}
+        state: >
+          {{ (states('sensor.e3_vitocal_supply_temperature') | float
+              - states('sensor.pac_point_de_rosee_maison') | float) | round(1) }}
+        attributes:
+          seuil: "{{ states('input_number.pac_rosee_marge') | float(2) }}"
+          statut: >
+            {% set m = states('sensor.e3_vitocal_supply_temperature') | float(99) - states('sensor.pac_point_de_rosee_maison') | float(0) %}
+            {% set s = states('input_number.pac_rosee_marge') | float(2) %}
+            {{ 'condensation' if m < 0 else 'risque' if m < s else 'limite' if m < s + 1 else 'ok' }}
+
+  - binary_sensor:
+      # La PAC rafraîchit-elle réellement ? (compresseur en phase « cooling », ou mode froid avec circulation)
+      - name: "PAC rafraîchissement actif"
+        unique_id: pac_rafraichissement_actif
+        default_entity_id: binary_sensor.pac_rafraichissement_actif
+        icon: mdi:snowflake-thermometer
+        delay_off: "00:02:00"
+        state: >
+          {{ is_state('sensor.e3_vitocal_compressor_phase', 'cooling')
+             or (state_attr('climate.e3_vitocal_chauffage', 'active_vicare_mode') == 'cooling'
+                 and is_state('binary_sensor.e3_vitocal_pompe_de_circulation', 'on')) }}
+
+# -----------------------------------------------------------------------------------------------------
+#  Automatisations
+# -----------------------------------------------------------------------------------------------------
+automation:
+  # ===================================================================================================
+  - id: pac_reglages_par_defaut
+    alias: "PAC · Réglages par défaut (premier démarrage)"
+    description: >
+      POURQUOI : à leur création, les réglages valent 0 (Home Assistant ne connaît pas de valeur conseillée).
+      COMMENT : au démarrage et au rechargement des automatisations, chaque réglage encore à 0 reçoit sa valeur
+      conseillée. Un réglage que tu as modifié n'est jamais touché.
+      VALEURS : marge rosée 2 K · arrêt 60 min · anticipation : baisse mini 2 °C, 0,5 K par °C, bonus max 2 K, horizon 2 h.
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+    actions:
+      - alias: "Mettre la valeur conseillée sur chaque réglage encore à 0"
+        repeat:
+          for_each:
+            - { entity: input_number.pac_rosee_marge, value: 2 }
+            - { entity: input_number.pac_condensation_duree, value: 60 }
+            - { entity: input_number.pac_anticipation_seuil, value: 2 }
+            - { entity: input_number.pac_anticipation_gain, value: 0.5 }
+            - { entity: input_number.pac_anticipation_max, value: 2 }
+            - { entity: input_number.pac_anticipation_horizon, value: 2 }
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ states(repeat.item.entity) | float(0) == 0 }}"
+              then:
+                - action: input_number.set_value
+                  target:
+                    entity_id: "{{ repeat.item.entity }}"
+                  data:
+                    value: "{{ repeat.item.value }}"
+
+  # ===================================================================================================
+  - id: pac_condensation_arret
+    alias: "PAC · Protection condensation : arrêt"
+    description: >
+      POURQUOI : en rafraîchissement, si l'eau envoyée dans le plancher est presque aussi froide que le point de
+      rosée de la maison, l'humidité de l'air condense sur le sol (sol glissant, risque pour les revêtements).
+      COMMENT : quand la marge « départ − point de rosée maison » reste sous le seuil pendant 3 minutes (ou au contrôle
+      de sécurité toutes les 5 minutes) alors que la PAC rafraîchit, la PAC passe en mode Arrêt (le chauffage/rafraîchissement s'arrête, l'eau chaude sanitaire
+      reste assurée) pendant la durée réglée. Le mode d'avant est mémorisé pour être restauré par l'automatisation
+      « reprise ». Les 3 minutes évitent de réagir à un pic ponctuel de mesure.
+      AMÉLIORATIONS : point de rosée moyen de toutes les sondes, seuil et durée réglables, minuterie qui survit à
+      un redémarrage, compteur d'arrêts du jour, explication écrite à chaque étape.
+      RÉGLAGES : input_number.pac_rosee_marge (2 K), input_number.pac_condensation_duree (60 min),
+      input_select.pac_rosee_methode. Interrupteur : input_boolean.protection_condensation_plancher.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.pac_marge_rosee
+        below: input_number.pac_rosee_marge
+        for: "00:03:00"
+      # filet de sécurité : couvre le cas où la marge était déjà trop faible quand le froid a démarré
+      # ou quand la protection a été activée (le déclencheur ci-dessus ne réagit qu'au franchissement du seuil)
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - alias: "La marge est (toujours) sous le seuil"
+        condition: numeric_state
+        entity_id: sensor.pac_marge_rosee
+        below: input_number.pac_rosee_marge
+      - alias: "La protection est activée"
+        condition: state
+        entity_id: input_boolean.protection_condensation_plancher
+        state: "on"
+      - alias: "La PAC rafraîchit réellement (sinon la marge n'a pas de sens)"
+        condition: state
+        entity_id: binary_sensor.pac_rafraichissement_actif
+        state: "on"
+      - alias: "Pas déjà à l'arrêt pour cette raison"
+        condition: state
+        entity_id: timer.pac_arret_condensation
+        state: "idle"
+    actions:
+      - alias: "Préparer les valeurs utilisées dans les explications"
+        variables:
+          # Mode envoyé à la PAC pour l'arrêter. ViCare : « off » = veille chauffage/froid, ECS conservée.
+          mode_arret: "off"
+          depart: "{{ states('sensor.e3_vitocal_supply_temperature') | float(0) | round(1) }}"
+          rosee: "{{ states('sensor.pac_point_de_rosee_maison') | float(0) | round(1) }}"
+          marge: "{{ states('sensor.pac_marge_rosee') | float(0) | round(1) }}"
+          seuil: "{{ states('input_number.pac_rosee_marge') | float(2) }}"
+          duree: "{{ states('input_number.pac_condensation_duree') | int(60) }}"
+          piece: "{{ state_attr('sensor.pac_point_de_rosee_maison', 'piece_la_plus_humide') or '—' }}"
+          mode_avant: "{{ states('climate.e3_vitocal_chauffage') }}"
+          fin: "{{ (now() + timedelta(minutes=duree | int)).strftime('%H:%M') }}"
+      - alias: "Mémoriser le mode actuel de la PAC pour le restaurer à la reprise"
+        action: input_text.set_value
+        target:
+          entity_id: input_text.pac_mode_avant_arret
+        data:
+          value: "{{ mode_avant }}"
+      - alias: "Arrêter le rafraîchissement : mettre la PAC en mode Arrêt"
+        action: climate.set_hvac_mode
+        target:
+          entity_id: climate.e3_vitocal_chauffage
+        data:
+          hvac_mode: "{{ mode_arret }}"
+      - alias: "Lancer la minuterie de reprise"
+        action: timer.start
+        target:
+          entity_id: timer.pac_arret_condensation
+        data:
+          duration: "{{ '%02d:%02d:00' | format(duree | int // 60, duree | int % 60) }}"
+      - alias: "Compter l'arrêt du jour"
+        action: counter.increment
+        target:
+          entity_id: counter.pac_arrets_condensation_jour
+      - alias: "Expliquer l'action (affiché par la carte)"
+        action: input_text.set_value
+        target:
+          entity_id: input_text.pac_condensation_etat
+        data:
+          value: >-
+            {{ (now().strftime('%H:%M') ~ ' · PAC arrêtée ' ~ duree ~ ' min : départ ' ~ depart ~ ' °C, rosée maison '
+               ~ rosee ~ ' °C, marge ' ~ marge ~ ' K < seuil ' ~ seuil ~ ' K. Reprise vers ' ~ fin ~ '.')[:255] }}
+      - alias: "Écrire le détail dans le journal"
+        action: logbook.log
+        data:
+          name: "PAC protection condensation"
+          entity_id: timer.pac_arret_condensation
+          message: >-
+            arrêt pour {{ duree }} min. Départ plancher {{ depart }} °C, point de rosée maison {{ rosee }} °C
+            ({{ states('input_select.pac_rosee_methode') | lower }} des sondes, pièce la plus humide : {{ piece }}),
+            marge {{ marge }} K sous le seuil de {{ seuil }} K. Mode « {{ mode_avant }} » mémorisé,
+            reprise prévue vers {{ fin }}.
+
+  # ===================================================================================================
+  - id: pac_condensation_reprise
+    alias: "PAC · Protection condensation : reprise"
+    description: >
+      POURQUOI : l'arrêt est temporaire. Pendant l'heure d'arrêt, le plancher se réchauffe un peu et l'air se
+      déshumidifie (VMC), la marge remonte : on peut relancer le rafraîchissement.
+      COMMENT : à la fin de la minuterie, le mode mémorisé est restauré, sauf si quelqu'un a changé le mode entre-temps.
+      Si la marge est toujours trop faible, l'automatisation « arrêt » recommencera après 3 minutes.
+      Désactiver la protection pendant un arrêt relance aussi la PAC immédiatement.
+      Au 3e arrêt de la journée, une notification propose de remonter la température de départ froid.
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.pac_arret_condensation
+        id: fin_minuterie
+      - trigger: state
+        entity_id: input_boolean.protection_condensation_plancher
+        to: "off"
+        id: protection_desactivee
+    conditions:
+      - alias: "Un mode a bien été mémorisé lors de l'arrêt"
+        condition: template
+        value_template: "{{ states('input_text.pac_mode_avant_arret') not in ['', 'unknown', 'unavailable'] }}"
+    actions:
+      - alias: "Préparer les valeurs utilisées dans les explications"
+        variables:
+          mode_a_restaurer: "{{ states('input_text.pac_mode_avant_arret') }}"
+          raison: "{{ 'fin des ' ~ states('input_number.pac_condensation_duree') | int(60) ~ ' min d’arrêt' if trigger.id == 'fin_minuterie' else 'protection désactivée' }}"
+          depart: "{{ states('sensor.e3_vitocal_supply_temperature') | float(0) | round(1) }}"
+          rosee: "{{ states('sensor.pac_point_de_rosee_maison') | float(0) | round(1) }}"
+          arrets: "{{ states('counter.pac_arrets_condensation_jour') | int(0) }}"
+      - alias: "Arrêter la minuterie si la protection a été désactivée en cours d'arrêt"
+        if:
+          - condition: state
+            entity_id: timer.pac_arret_condensation
+            state: "active"
+        then:
+          - action: timer.cancel
+            target:
+              entity_id: timer.pac_arret_condensation
+      - alias: "Restaurer le mode d'avant, seulement si la PAC est toujours en Arrêt (choix manuel respecté)"
+        if:
+          - condition: state
+            entity_id: climate.e3_vitocal_chauffage
+            state: "off"
+        then:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: climate.e3_vitocal_chauffage
+            data:
+              hvac_mode: "{{ mode_a_restaurer }}"
+      - alias: "Oublier le mode mémorisé"
+        action: input_text.set_value
+        target:
+          entity_id: input_text.pac_mode_avant_arret
+        data:
+          value: ""
+      - alias: "Expliquer l'action (affiché par la carte)"
+        action: input_text.set_value
+        target:
+          entity_id: input_text.pac_condensation_etat
+        data:
+          value: >-
+            {{ (now().strftime('%H:%M') ~ ' · Reprise (' ~ raison ~ ') : mode « ' ~ mode_a_restaurer ~ ' » restauré. Rosée maison '
+               ~ rosee ~ ' °C. ' ~ arrets ~ ' arrêt(s) aujourd’hui.')[:255] }}
+      - alias: "Écrire le détail dans le journal"
+        action: logbook.log
+        data:
+          name: "PAC protection condensation"
+          entity_id: timer.pac_arret_condensation
+          message: >-
+            reprise ({{ raison }}). Mode « {{ mode_a_restaurer }} » restauré si la PAC était toujours en Arrêt.
+            Départ {{ depart }} °C, point de rosée maison {{ rosee }} °C. {{ arrets }} arrêt(s) aujourd'hui.
+      - alias: "Au 3e arrêt du jour, proposer un réglage durable"
+        if:
+          - condition: template
+            value_template: "{{ arrets | int >= 3 and trigger.id == 'fin_minuterie' }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: pac_condensation_repetee
+              title: "PAC : arrêts anti-condensation répétés"
+              message: >-
+                {{ arrets }} arrêts aujourd'hui car l'eau du plancher approche le point de rosée ({{ rosee }} °C).
+                Pour éviter ces coupures : remonter la température de départ en rafraîchissement de 1 à 2 K dans la PAC,
+                ou remonter la consigne de rafraîchissement, ou augmenter la ventilation pour baisser l'humidité.
+
+  # ===================================================================================================
+  - id: pac_condensation_compteur_minuit
+    alias: "PAC · Protection condensation : remise à zéro du compteur"
+    description: >
+      POURQUOI : le compteur sert à repérer les journées avec des arrêts répétés.
+      COMMENT : remis à 0 chaque nuit à minuit.
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    actions:
+      - action: counter.reset
+        target:
+          entity_id: counter.pac_arrets_condensation_jour
+
+  # ===================================================================================================
+  - id: pac_anticipation_meteo
+    alias: "PAC · Loi d'eau anticipée (prévision météo)"
+    description: >
+      POURQUOI : un plancher chauffant met 2 à 4 h à réagir. Quand un coup de froid est prévu, monter légèrement la
+      loi d'eau un peu avant permet de stocker la chaleur dans la dalle au bon moment, souvent quand l'air est encore
+      doux (meilleur COP), au lieu de courir après le froid ensuite.
+      COMMENT : toutes les 15 min, compare la température extérieure actuelle à la prévision horaire dans N heures
+      (weather.lezigneux). Si la baisse prévue atteint le seuil : bonus = arrondi(gain × baisse), entre 1 K et le maximum,
+      ajouté au décalage de la courbe. Le bonus est retiré quand la baisse prévue repasse sous (seuil − 1 °C).
+      Le décalage de base est recalculé à chaque passage (décalage actuel − bonus appliqué) : un réglage manuel est respecté.
+      SÉCURITÉS : désactivée par défaut ; ne fait rien en rafraîchissement ni au-dessus de 16 °C dehors ; un seul
+      changement par passage ; désactiver l'interrupteur retire le bonus immédiatement.
+      RÉGLAGES : input_number.pac_anticipation_seuil (2 °C), _gain (0,5 K/°C), _max (2 K), _horizon (2 h).
+      Interrupteur : input_boolean.pac_anticipation_meteo.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+        id: periodique
+      - trigger: state
+        entity_id: input_boolean.pac_anticipation_meteo
+        id: interrupteur
+    actions:
+      - alias: "Valeurs de départ"
+        variables:
+          meteo: weather.lezigneux                                   # entité météo utilisée (modifiable)
+          decalage_entite: number.e3_vitocal_decalage_de_la_courbe_de_chauffe
+          decalage: "{{ states(decalage_entite) | float(0) }}"
+          bonus: "{{ states('input_number.pac_anticipation_bonus') | int(0) }}"
+          base: "{{ decalage - bonus }}"
+          active: "{{ is_state('input_boolean.pac_anticipation_meteo', 'on') }}"
+      - choose:
+          # ---------------------------------------------------------------- fonction désactivée
+          - alias: "Fonction désactivée : retirer un éventuel bonus et s'arrêter"
+            conditions:
+              - condition: template
+                value_template: "{{ not active }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ bonus != 0 }}"
+                then:
+                  - alias: "Remettre le décalage de base"
+                    action: number.set_value
+                    target:
+                      entity_id: "{{ decalage_entite }}"
+                    data:
+                      value: "{{ base }}"
+                  - action: input_number.set_value
+                    target:
+                      entity_id: input_number.pac_anticipation_bonus
+                    data:
+                      value: 0
+                  - action: logbook.log
+                    data:
+                      name: "PAC loi d'eau anticipée"
+                      entity_id: input_boolean.pac_anticipation_meteo
+                      message: "désactivée : bonus de {{ bonus }} K retiré, décalage remis de {{ decalage }} à {{ base }}."
+              - if:
+                  - condition: trigger
+                    id: interrupteur
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: input_text.pac_anticipation_etat
+                    data:
+                      value: >-
+                        {{ now().strftime('%H:%M') }} · Désactivée{{ ' : bonus retiré, décalage remis à ' ~ base if bonus != 0 else '' }}. La loi d'eau suit seulement ta courbe.
+        # ------------------------------------------------------------------ fonction activée
+        default:
+          - alias: "Lire la prévision horaire"
+            action: weather.get_forecasts
+            target:
+              entity_id: "{{ meteo }}"
+            data:
+              type: hourly
+            response_variable: prev
+          - alias: "Calculer la baisse prévue et le bonus visé"
+            variables:
+              horizon: "{{ states('input_number.pac_anticipation_horizon') | int(2) }}"
+              seuil: "{{ states('input_number.pac_anticipation_seuil') | float(2) }}"
+              gain: "{{ states('input_number.pac_anticipation_gain') | float(0.5) }}"
+              bonus_max: "{{ states('input_number.pac_anticipation_max') | int(2) }}"
+              t_ext: "{{ states('sensor.e3_vitocal_temperature_exterieure') | float(none) }}"
+              t_prevue: >-
+                {%- set cible = now() + timedelta(hours=horizon | int) -%}
+                {%- set ns = namespace(t=none) -%}
+                {%- for f in prev[meteo].forecast | default([]) -%}
+                  {%- if ns.t is none and as_datetime(f.datetime) >= cible -%}{%- set ns.t = f.temperature -%}{%- endif -%}
+                {%- endfor -%}
+                {{- ns.t -}}
+              baisse: "{{ (t_ext - t_prevue) | round(1) if t_ext is number and t_prevue is number else none }}"
+              en_froid: >-
+                {{ is_state('binary_sensor.pac_rafraichissement_actif', 'on')
+                   or state_attr('climate.e3_vitocal_chauffage', 'active_vicare_mode') == 'cooling' }}
+              raison_blocage: >-
+                {%- if baisse is not number -%}prévision ou température extérieure indisponible
+                {%- elif en_froid -%}PAC en rafraîchissement
+                {%- elif t_ext > 16 -%}il fait plus de 16 °C dehors
+                {%- else -%}aucun{%- endif -%}
+              bonus_vise: >-
+                {%- if raison_blocage != 'aucun' -%}0
+                {%- elif baisse >= seuil -%}{{ [[(gain * baisse) | round(0) | int, 1] | max, bonus_max] | min }}
+                {%- elif bonus > 0 and baisse >= seuil - 1 -%}{{ bonus }}
+                {%- else -%}0{%- endif -%}
+              mini: "{{ state_attr(decalage_entite, 'min') | float(-13) }}"
+              maxi: "{{ state_attr(decalage_entite, 'max') | float(40) }}"
+              nouveau: "{{ [[base + bonus_vise | int, mini] | max, maxi] | min }}"
+          - choose:
+              - alias: "Le bonus change : appliquer le nouveau décalage"
+                conditions:
+                  - condition: template
+                    value_template: "{{ bonus_vise | int != bonus }}"
+                sequence:
+                  - alias: "Envoyer le décalage à la PAC (base + bonus)"
+                    action: number.set_value
+                    target:
+                      entity_id: "{{ decalage_entite }}"
+                    data:
+                      value: "{{ nouveau }}"
+                  - action: input_number.set_value
+                    target:
+                      entity_id: input_number.pac_anticipation_bonus
+                    data:
+                      value: "{{ bonus_vise | int }}"
+                  - alias: "Expliquer l'action (affiché par la carte)"
+                    action: input_text.set_value
+                    target:
+                      entity_id: input_text.pac_anticipation_etat
+                    data:
+                      value: >-
+                        {% if bonus_vise | int > 0 %}
+                        {{ (now().strftime('%H:%M') ~ ' · Bonus +' ~ bonus_vise | int ~ ' K : ' ~ t_ext ~ ' °C maintenant, ' ~ t_prevue ~ ' °C prévus dans '
+                           ~ horizon ~ ' h (−' ~ baisse ~ ' °C ≥ ' ~ seuil ~ ' °C). Décalage ' ~ decalage ~ ' → ' ~ nouveau ~ ' pour charger le plancher avant le froid.')[:255] }}
+                        {% else %}
+                        {{ (now().strftime('%H:%M') ~ ' · Bonus retiré : ' ~ (raison_blocage if raison_blocage != 'aucun' else 'baisse prévue ' ~ baisse ~ ' °C < ' ~ (seuil - 1) ~ ' °C')
+                           ~ '. Décalage ' ~ decalage ~ ' → ' ~ nouveau ~ ' (ta valeur de base).')[:255] }}
+                        {% endif %}
+                  - action: logbook.log
+                    data:
+                      name: "PAC loi d'eau anticipée"
+                      entity_id: input_boolean.pac_anticipation_meteo
+                      message: >-
+                        décalage {{ decalage }} → {{ nouveau }} (base {{ base }}, bonus {{ bonus }} → {{ bonus_vise | int }} K).
+                        Extérieur {{ t_ext }} °C, prévision à {{ horizon }} h : {{ t_prevue }} °C, baisse {{ baisse }} °C,
+                        seuil {{ seuil }} °C, gain {{ gain }} K/°C, maximum {{ bonus_max }} K.
+                        {{ 'Blocage : ' ~ raison_blocage if raison_blocage != 'aucun' else '' }}
+            default:
+              - alias: "Rien à changer : mettre à jour l'explication (sans heure, pour ne pas surcharger le journal)"
+                action: input_text.set_value
+                target:
+                  entity_id: input_text.pac_anticipation_etat
+                data:
+                  value: >-
+                    {% if raison_blocage != 'aucun' %}
+                    {{ ('Active, en attente : ' ~ raison_blocage ~ '.' ~ (' Bonus actuel +' ~ bonus ~ ' K.' if bonus else ''))[:255] }}
+                    {% else %}
+                    {{ ('Active : ' ~ t_ext | round(0) ~ ' °C maintenant, ' ~ t_prevue | round(0) ~ ' °C prévus dans ' ~ horizon ~ ' h. '
+                       ~ ('Bonus +' ~ bonus ~ ' K maintenu.' if bonus else 'Pas de coup de froid prévu (seuil ' ~ seuil ~ ' °C) : aucun bonus.'))[:255] }}
+                    {% endif %}

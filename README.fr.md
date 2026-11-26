@@ -15,6 +15,8 @@ Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal**, basée sur l
 - **Schéma animé** : maison avec température ambiante et consigne (couleur selon le confort), températures départ/retour sur le circuit actif (plancher ou ballon ECS), unité extérieure, circuit frigorifique, pompe, vanne 3 voies, ballon ECS, plancher chauffant/rafraîchissant.
 - **Animations par mode** : chauffage plancher, production ECS, rafraîchissement (cycle inversé), dégivrage actif/passif, préparation/circulation, veille.
 - **Onglet Optimisation** : suggestion de loi d'eau avec bouton *Appliquer*, consommation journalière et température extérieure moyenne, signature énergétique, COP selon la température extérieure, démarrages et cycles, PAC et solaire, bilan mensuel en kWh et €.
+- **Rafraîchissement** : point de rosée de la maison (moyenne des sondes) affiché sur le schéma avec la marge par rapport au départ plancher, EER, et une déclinaison froid de l'onglet Optimisation (départ froid vs point de rosée, signature froid, EER selon la température extérieure).
+- **Automatismes expliqués** (package Home Assistant fourni) : protection condensation avec arrêt d'1 h et reprise automatique, loi d'eau anticipée sur la prévision météo (désactivée par défaut). La carte affiche l'état et la raison de chaque action.
 - **Mode expert (R290)** : étiquettes positionnées sur le cycle (aspiration, refoulement, liquide, après détente), saturation calculée depuis les pressions, surchauffe et sous-refroidissement.
 - **Mini-carte** pour les tableaux de bord compacts.
 - **Auto-détection** des entités ViCare, chaque entité peut être remplacée.
@@ -80,6 +82,41 @@ homeassistant:
 
 Si une automatisation pilote ta courbe de chauffe, indique son `input_boolean` dans `curve_automation` : tant qu'il est activé, la suggestion est en pause et le bouton Appliquer est masqué.
 
+## Rafraîchissement et point de rosée
+
+![Rafraîchissement et automatismes](images/automations.png)
+
+En mode froid, la carte affiche le **point de rosée de la maison** à côté du plancher et dans l'en-tête, avec la **marge** départ − rosée :
+
+| Marge | État |
+|---|---|
+| ≥ seuil + 1 K | OK (vert) |
+| seuil à seuil + 1 K | limite (jaune) |
+| 0 à seuil | faible (orange) |
+| < 0 | condensation (rouge) |
+
+Le seuil vaut `dew_margin` (2 K par défaut). Le point de rosée vient de `dew_point` (capteur du package, ou ton entité existante) ; à défaut la carte le calcule elle-même (formule de Magnus) pour chaque sonde de `dew_rooms` et fait la moyenne (`dew_method: max` pour la pièce la plus humide). Le survol du badge donne le détail par pièce. La tuile COP devient **EER**.
+
+Dans l'onglet Optimisation, le sélecteur **Chauffage / Rafraîchissement** propose en froid :
+
+- **Départ froid et point de rosée** : heures de rafraîchissement, départ, point de rosée maison et rosée + marge ; les heures sous la marge sont signalées. Suggestion sur le départ froid (remonter si la marge est faible, le baisser si la maison reste trop chaude avec de la marge). La carte ne modifie pas le départ froid.
+- **Consommation froid et température extérieure**, **signature froid** (kWh par °C en plus, température de début de rafraîchissement), **EER selon la température extérieure**, démarrages et cycles, PAC et solaire, bilan mensuel.
+- Période **Été** (1er mai – 30 septembre) : hors saison, la vue froid montre le dernier été.
+
+![Optimisation, rafraîchissement](images/optimization-cooling.png)
+
+## Automatismes (package Home Assistant)
+
+Le dossier [`ha/`](ha/) contient un package documenté à copier dans ta configuration : [mode d'emploi détaillé](ha/README.md).
+
+| Automatisme | Ce qu'il fait |
+|---|---|
+| **Point de rosée maison** | `sensor.pac_point_de_rosee_maison` : moyenne (ou maximum) des sondes température + humidité, `sensor.pac_marge_rosee` : départ − rosée |
+| **Protection condensation** | marge sous 2 K pendant 3 min en rafraîchissement → PAC en Arrêt 60 min, puis reprise du mode mémorisé ; compteur du jour, notification au 3e arrêt |
+| **Loi d'eau anticipée** | **désactivée par défaut**. Si la prévision à 2 h annonce une baisse d'au moins 2 °C, ajoute 1 à 2 K au décalage de la courbe pour charger le plancher avant le froid, puis le retire |
+
+Chaque action écrit sa raison en clair (`input_text.pac_*_etat`, Journal) et la carte l'affiche dans le panneau **Automatismes**, avec un bouton Activer/Désactiver. Tous les seuils se règlent dans **Paramètres → Entrées** (« PAC · … »). Désactive tes anciennes automatisations de condensation et de loi d'eau pour éviter les conflits.
+
 ## Mode expert (R290)
 
 Bouton **Expert** dans l'en-tête. Saturation calculée avec la courbe du propane (CoolProp, −40 à 80 °C, écart < 0,05 K). Sans BP, la température liquide évaporateur sert d'évaporation et la BP est estimée (≈). Surchauffe : < 2 K faible, 2–10 K normale, > 10 K élevée. Les étiquettes changent de côté en cycle inversé et restent visibles en largeur réduite (vue Sections, téléphone) avec l'essentiel. Sans capteur HP ni sous-refroidissement, la température liquide condenseur donne une borne basse de la haute pression, affichée `HP ≥ x bar`.
@@ -98,6 +135,12 @@ show_optimization: true
 optimization_days: 30      # 14, 30 ou 90
 hdd_base: 17               # °C : base des DJU
 curve_automation: input_boolean.loi_d_eau_ia   # optionnel : met la suggestion en pause
+optimization_season: auto  # heat, cool ou auto (selon le mode et la saison)
+dew_margin: 2              # K : marge de sécurité départ − point de rosée
+dew_method: avg            # avg (moyenne des pièces) ou max (pièce la plus humide)
+dew_rooms:                 # optionnel : sondes pour le calcul dans la carte (false = désactivé)
+  - { name: Chambre, temperature: sensor.chambre_temperature, humidity: sensor.chambre_humidite }
+show_automations: true     # panneau Automatismes (si le package est installé)
 expert_mode: false
 show_expert_toggle: true
 refrigerant: R290
@@ -107,6 +150,7 @@ entities:                  # optionnel : remplacer une entité (null = masquer)
   room_temp: sensor.sonde_de_temperature_chauffage
   pv_power: sensor.inverter_puissance_active
   price: sensor.prix_electricite
+  dew_point: sensor.pac_point_de_rosee_maison
 ```
 
 Les clés d'entités disponibles sont listées dans le [README anglais](README.md#entity-keys).

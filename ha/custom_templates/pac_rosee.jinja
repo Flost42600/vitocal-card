@@ -1,0 +1,57 @@
+{#- =====================================================================================
+    Point de rosée de la maison — macros utilisées par le package pac_vitocal.yaml
+    Fichier : /config/custom_templates/pac_rosee.jinja
+    Après modification : Outils de développement > YAML > « Modèles personnalisés (custom templates) » > Recharger
+
+    POURQUOI : en rafraîchissement, l'eau froide du plancher ne doit jamais descendre au point de rosée
+    de l'air intérieur, sinon de l'eau condense sur le sol. Chaque pièce a son propre point de rosée
+    (température + humidité) : on le calcule pour chaque sonde puis on fait la moyenne (ou le maximum,
+    réglable avec input_select.pac_rosee_methode).
+
+    COMMENT : formule de Magnus (a = 17,62 ; b = 243,12 °C), précise à ±0,4 °C entre 0 et 50 °C :
+        g = ln(HR/100) + a·T/(b+T)      rosée = b·g / (a − g)
+
+    MODIFIER LA LISTE DES SONDES : ajoute ou retire une ligne [nom, capteur température, capteur humidité]
+    dans la macro pieces() ci-dessous. Une sonde indisponible est simplement ignorée.
+===================================================================================== -#}
+
+{%- macro pieces() -%}
+{{- [
+  ["Pièce de vie", "sensor.sonde_de_temperature_chauffage", "sensor.niveau_humidite"],
+  ["Chambre", "sensor.chambre_chambre_sonoff_snzb_02b_temperature", "sensor.chambre_chambre_sonoff_snzb_02b_humidite"],
+  ["Chambre Nord", "sensor.chambre_nord_chamber_nord_snzb_02b_temperature", "sensor.chambre_nord_chamber_nord_snzb_02b_humidite"],
+  ["Chambre Ouest", "sensor.chambre_ouest_chamber_ouest_snzb_02b_temperature", "sensor.chambre_ouest_chamber_ouest_snzb_02b_humidite"],
+  ["Bureau", "sensor.bureau_sonoff_snzb_02b_bureau_temperature", "sensor.bureau_sonoff_snzb_02b_bureau_humidite"],
+  ["Tempchambre", "sensor.tempchambre_temperature", "sensor.tempchambre_humidite"]
+] | to_json -}}
+{%- endmacro -%}
+
+{#- point de rosée d'une température (°C) et d'une humidité relative (%) -#}
+{%- macro rosee(t, h) -%}
+{%- set g = log(h / 100) + 17.62 * t / (243.12 + t) -%}
+{{- (243.12 * g / (17.62 - g)) | round(2) -}}
+{%- endmacro -%}
+
+{#- liste JSON [{piece, temperature, humidite, rosee}] des sondes disponibles -#}
+{%- macro rosee_pieces() -%}
+{%- set ns = namespace(l=[]) -%}
+{%- for p in pieces() | from_json -%}
+  {%- set t = states(p[1]) | float(none) -%}
+  {%- set h = states(p[2]) | float(none) -%}
+  {%- if t is not none and h is not none and h > 0 and h <= 100 -%}
+    {%- set ns.l = ns.l + [{"piece": p[0], "temperature": t, "humidite": h, "rosee": rosee(t, h) | float}] -%}
+  {%- endif -%}
+{%- endfor -%}
+{{- ns.l | to_json -}}
+{%- endmacro -%}
+
+{#- point de rosée de la maison selon la méthode choisie (Moyenne / Maximum) -#}
+{%- macro rosee_maison() -%}
+{%- set l = rosee_pieces() | from_json -%}
+{%- if l | count == 0 -%}none
+{%- else -%}
+  {%- set v = l | map(attribute="rosee") | list -%}
+  {%- if is_state("input_select.pac_rosee_methode", "Maximum") -%}{{ v | max | round(1) }}
+  {%- else -%}{{ (v | sum / v | count) | round(1) }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}

@@ -22,6 +22,8 @@ Animated Lovelace card for **Viessmann Vitocal** heat pumps, built on Home Assis
 - **Live animated diagram**: room temperature and setpoint in a house icon colored by comfort, flow/return temperatures shown on the active circuit (floor or DHW tank), outdoor unit, refrigerant circuit (evaporator, compressor, condenser, expansion valve), circulation pump, 3-way valve, DHW tank and underfloor heating/cooling loop.
 - **Animations per operating mode**: floor heating, DHW heating, cooling (reversed cycle), active/passive defrost, preparing/circulation, standby. Fan speed follows compressor modulation, water flow speed follows the volumetric flow.
 - **Optimization tab**: heating curve recommendation with a one-click *Apply* button, daily consumption vs average outdoor temperature, energy signature, COP vs outdoor temperature, compressor starts and cycle length, heat pump vs solar production, monthly summary in kWh and €.
+- **Cooling**: house dew point (average across room sensors) shown on the diagram with the margin to the floor flow temperature, EER, and a cooling version of the Optimization tab (cooling flow vs dew point, cooling signature, EER vs outdoor temperature).
+- **Explained automations** (Home Assistant package included): condensation protection that stops the heat pump for 1 h and restarts it, forecast-anticipated heating curve (disabled by default). The card shows the state of each automation and why it acted.
 - **Expert mode (R290)**: refrigerant circuit state points placed on the diagram (suction, discharge, liquid line, after expansion), saturation temperatures computed from pressures, superheat and subcooling.
 - **Mini card** for compact dashboards.
 - **Auto-discovery** of ViCare entities (`translation_key`), every entity can be overridden.
@@ -107,6 +109,41 @@ homeassistant:
 
 If an automation drives your heating curve, set `curve_automation` to its `input_boolean`: while it is on, the recommendation is paused and the Apply button is hidden.
 
+## Cooling and dew point
+
+![Cooling and automations](images/automations.png)
+
+In cooling mode the card shows the **house dew point** next to the floor loop and in the header, with the **margin** between flow temperature and dew point:
+
+| Margin | State |
+|---|---|
+| ≥ threshold + 1 K | OK (green) |
+| threshold to threshold + 1 K | tight (yellow) |
+| 0 to threshold | low (orange) |
+| < 0 | condensation (red) |
+
+The threshold is `dew_margin` (2 K by default). The dew point comes from `dew_point` (the package sensor or your own entity); otherwise the card computes it (Magnus formula) for every sensor pair in `dew_rooms` and averages them (`dew_method: max` uses the most humid room). Hovering shows each room. The COP tile becomes **EER**.
+
+In the Optimization tab, the **Heating / Cooling** switch offers in cooling:
+
+- **Cooling flow and dew point**: cooling hours with flow temperature, house dew point and dew point + margin; hours under the margin are flagged. A recommendation on the cooling flow temperature (raise it when the margin is low, lower it when the house stays warm with margin to spare). The card never changes the cooling flow temperature itself.
+- **Cooling consumption vs outdoor temperature**, **cooling signature** (kWh per °C hotter, temperature where cooling starts), **EER vs outdoor temperature**, starts and cycles, heat pump and solar, monthly summary.
+- **Summer** period (May 1 – Sep 30): out of season, the cooling view shows last summer.
+
+![Optimization, cooling](images/optimization-cooling.png)
+
+## Automations (Home Assistant package)
+
+The [`ha/`](ha/) folder contains a documented package (comments in French) to copy into your configuration: [detailed guide](ha/README.md).
+
+| Automation | What it does |
+|---|---|
+| **House dew point** | `sensor.pac_point_de_rosee_maison`: average (or maximum) of temperature + humidity sensors; `sensor.pac_marge_rosee`: flow − dew point |
+| **Condensation protection** | margin under 2 K for 3 min while cooling → heat pump set to Off for 60 min, then the previous mode is restored; daily counter, notification at the 3rd stop |
+| **Forecast-anticipated heating curve** | **disabled by default**. When the 2 h forecast drops by 2 °C or more, adds 1 to 2 K to the heating curve shift to charge the floor before the cold, then removes it |
+
+Every action writes its reason in plain words (`input_text.pac_*_etat`, Logbook) and the card shows it in the **Automations** panel, with an Enable/Disable button. All thresholds are helpers in **Settings → Helpers** ("PAC · …"). Disable any older condensation or heating curve automation to avoid conflicts.
+
 ## Expert mode (refrigerant circuit, R290)
 
 ![Expert mode](images/expert.png)
@@ -136,6 +173,12 @@ show_optimization: true    # Diagram / Optimization tabs
 optimization_days: 30      # default period: 14, 30 or 90
 hdd_base: 17               # °C: base for heating degree-days
 curve_automation: input_boolean.my_curve_automation   # optional: pauses the recommendation while on
+optimization_season: auto  # heat, cool or auto (from the current mode and season)
+dew_margin: 2              # K: safety margin flow − dew point
+dew_method: avg            # avg (room average) or max (most humid room)
+dew_rooms:                 # optional: sensor pairs for the card's own calculation (false disables)
+  - { name: Bedroom, temperature: sensor.bedroom_temperature, humidity: sensor.bedroom_humidity }
+show_automations: true     # Automations panel (when the package is installed)
 expert_mode: false         # expert mode shown by default
 show_expert_toggle: true   # false hides the button and forces expert_mode
 refrigerant: R290
@@ -159,10 +202,11 @@ Resolution order: `entities:` in the card → default entity ID → ViCare auto-
 | Power and energy | `power`, `thermal_power`, `cop`, `spf_total`, `spf_heating`, `spf_dhw`, `energy_today`, `energy_heating_today`, `energy_dhw_today`, `energy_cooling_today` |
 | Compressor | `compressor_hours`, `compressor_starts`, `compressor_modulation`, `heating_rod_hours` |
 | Refrigerant | `compressor_inlet_temp`, `compressor_outlet_temp`, `compressor_inlet_pressure`, `compressor_outlet_pressure`, `liquid_temp`, `evaporator_liquid_temp`, `overheat`, `subcooling` |
-| Optimization | `heating_curve_slope`, `heating_curve_shift`, `normal_temp`, `pv_power`, `price`, `curve_automation` |
-| Other | `condensation_protection` (badge shown in cooling) |
+| Optimization | `heating_curve_slope`, `heating_curve_shift`, `normal_temp`, `normal_cooling_temp`, `pv_power`, `price`, `curve_automation` |
+| Cooling | `humidity`, `dew_point`, `condensation_protection` (badge shown in cooling) |
+| Automations | `auto_cond_switch`, `auto_cond_text`, `auto_cond_timer`, `auto_cond_count`, `auto_cond_margin`, `auto_cond_threshold`, `auto_cond_duration`, `auto_ant_switch`, `auto_ant_text`, `auto_ant_bonus`, `auto_ant_threshold`, `auto_ant_horizon` (package entities by default) |
 
-`room_temp`, `thermal_power`, `cop`, `pv_power`, `price` and `condensation_protection` are not ViCare entities: set them with `entities:`.
+`room_temp`, `thermal_power`, `cop`, `pv_power`, `price`, `humidity`, `dew_point` and the automation keys are not ViCare entities: set them with `entities:`.
 
 ### Recommended ViCare entities to enable
 

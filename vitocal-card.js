@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.5.0
+ * Version 1.6.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.5.0";
+const VC_VERSION = "1.6.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -55,6 +55,22 @@ const VC_DEFAULTS = {
   pv_power: "sensor.inverter_puissance_active",
   price: "sensor.garage_mesure_du_courant_prix_electricite",
   curve_automation: "input_boolean.loi_d_eau_ia",
+  humidity: "sensor.niveau_humidite",
+  dew_point: "sensor.pac_point_de_rosee_maison", // capteur du package (moyenne des sondes) ; sinon calculé par la carte
+  normal_cooling_temp: "number.e3_vitocal_normal_cooling_temperature",
+  // Automatismes du package pac_vitocal.yaml (panneau « Automatismes »)
+  auto_cond_switch: "input_boolean.protection_condensation_plancher",
+  auto_cond_text: "input_text.pac_condensation_etat",
+  auto_cond_timer: "timer.pac_arret_condensation",
+  auto_cond_count: "counter.pac_arrets_condensation_jour",
+  auto_cond_margin: "sensor.pac_marge_rosee",
+  auto_cond_threshold: "input_number.pac_rosee_marge",
+  auto_cond_duration: "input_number.pac_condensation_duree",
+  auto_ant_switch: "input_boolean.pac_anticipation_meteo",
+  auto_ant_text: "input_text.pac_anticipation_etat",
+  auto_ant_bonus: "input_number.pac_anticipation_bonus",
+  auto_ant_threshold: "input_number.pac_anticipation_seuil",
+  auto_ant_horizon: "input_number.pac_anticipation_horizon",
   // Entités ViCare désactivées par défaut — détectées automatiquement dès qu'elles sont activées
   compressor_modulation: null,
   compressor_inlet_temp: null,
@@ -113,7 +129,23 @@ const VC_DISCOVERY = {
   heating_curve_slope: ["number", ["heating_curve_slope"]],
   heating_curve_shift: ["number", ["heating_curve_shift"]],
   normal_temp: ["number", ["normal_temperature"]],
+  normal_cooling_temp: ["number", ["normal_cooling_temperature"]],
 };
+
+// pièces supplémentaires pour le point de rosée de la maison : [nom, température, humidité]
+const VC_DEW_ROOMS = [
+  ["Chambre", "sensor.chambre_chambre_sonoff_snzb_02b_temperature", "sensor.chambre_chambre_sonoff_snzb_02b_humidite"],
+  ["Chambre Nord", "sensor.chambre_nord_chamber_nord_snzb_02b_temperature", "sensor.chambre_nord_chamber_nord_snzb_02b_humidite"],
+  ["Chambre Ouest", "sensor.chambre_ouest_chamber_ouest_snzb_02b_temperature", "sensor.chambre_ouest_chamber_ouest_snzb_02b_humidite"],
+  ["Bureau", "sensor.bureau_sonoff_snzb_02b_bureau_temperature", "sensor.bureau_sonoff_snzb_02b_bureau_humidite"],
+  ["Tempchambre", "sensor.tempchambre_temperature", "sensor.tempchambre_humidite"],
+];
+// point de rosée (formule de Magnus, a = 17,62 ; b = 243,12 °C)
+function vcDew(t, rh) {
+  if (t == null || rh == null || !(rh > 0)) return null;
+  const g = Math.log(Math.min(rh, 100) / 100) + (17.62 * t) / (243.12 + t);
+  return (243.12 * g) / (17.62 - g);
+}
 
 const VC_PHASES = {
   off: "Arrêt", ready: "Prêt", preparing: "Préparation", heating: "Chauffage", cooling: "Refroidissement",
@@ -416,6 +448,12 @@ function buildSVG(t = (k) => k) {
     <text id="t_roomt" class="sub" x="921" y="470" text-anchor="middle"></text>
     <text id="t_prog" class="sub" x="921" y="504" text-anchor="middle"></text>
   </g>
+  <g id="dew" class="clickable" data-e="humidity">
+    <rect id="dewbox" x="988" y="430" width="162" height="60" rx="12"/>
+    <path class="drop" d="M1006 444 C1000 453 997 458 997 463 a9 9 0 0 0 18 0 C1015 458 1012 453 1006 444 Z"/>
+    <text id="t_dew" class="dewv" x="1023" y="457"></text>
+    <text id="t_dewm" class="dewm" x="1023" y="479"></text>
+  </g>
   <text id="t_tsup" class="sub clickable" data-e="supply_temp" x="922" y="183" text-anchor="middle"></text>
   <text id="t_tret" class="sub clickable" data-e="return_temp" x="935" y="344" text-anchor="middle"></text>
 </svg>`;
@@ -462,6 +500,35 @@ ha-card{display:block;overflow:hidden;background:var(--vc-bg,radial-gradient(120
 .xpanel .ts{white-space:normal;line-height:1.3}
 .xpanel .tile{border-color:rgba(201,179,255,.14);background:rgba(201,179,255,.04)}
 .tile.hide{display:none}
+.apanel{display:none;padding:0 14px 14px}.apanel.show{display:block}
+.aph{font-size:11.5px;color:#9fd3c7;text-transform:uppercase;letter-spacing:.8px;margin:2px 2px 8px;display:flex;align-items:center;gap:8px}
+.aph::after{content:"";flex:1;height:1px;background:rgba(159,211,199,.18)}
+.arow{display:flex;align-items:flex-start;gap:12px;padding:11px 12px;margin-bottom:8px;border-radius:12px;background:rgba(255,255,255,.03);
+  border:1px solid rgba(255,255,255,.06);border-left:3px solid var(--ac,#7d8794);transition:border-color .4s}
+.arow.hide{display:none}
+.aico{width:22px;height:22px;flex:none;margin-top:1px;fill:none;stroke:var(--ac,#7d8794);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.amain{flex:1;min-width:0;cursor:pointer}
+.at{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.an{font-size:14px;font-weight:600;color:#e6e9ee}
+.ast{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;color:var(--ac);background:color-mix(in srgb,var(--ac) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--ac) 32%,transparent)}
+.ast.off{color:#9aa3ad;background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.1)}
+.ast.idle{color:#7fb4d6;background:rgba(127,180,214,.1);border-color:rgba(127,180,214,.3)}
+.ast.ok{color:#6fdc8c;background:rgba(111,220,140,.1);border-color:rgba(111,220,140,.3)}
+.ast.warn{color:#ffcf70;background:rgba(255,207,112,.1);border-color:rgba(255,207,112,.3)}
+.ast.stop{color:#ff9a4d;background:rgba(255,154,77,.12);border-color:rgba(255,154,77,.35)}
+.ast.warm{color:#ffb36b;background:rgba(255,179,107,.1);border-color:rgba(255,179,107,.3)}
+.ad{font-size:12.5px;color:#c9d1da;margin-top:4px;line-height:1.35}
+.ax{font-size:12px;color:#9aa3ad;margin-top:3px;line-height:1.4}
+.atog{flex:none;align-self:center;font:600 12px inherit;font-family:inherit;padding:6px 12px;border-radius:999px;cursor:pointer;color:#c9d1da;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.14);transition:all .2s;min-width:84px}
+.atog:hover{color:#fff;border-color:rgba(255,255,255,.3)}
+.atog[aria-pressed="true"]{color:#9fd3c7;border-color:rgba(159,211,199,.4)}
+.atog.confirm{color:#ffcf70;border-color:rgba(255,207,112,.6);background:rgba(255,207,112,.1)}
+.atog:focus-visible{outline:2px solid #9fd3c7;outline-offset:2px}
+.ahelp{font-size:11.5px;color:#7d8794;margin:2px 2px 0;line-height:1.4}
+.narrow .arow{gap:10px;padding:10px}
+.narrow .atog{min-width:0;padding:6px 10px}
 .st-ok{color:#6fdc8c}.st-warn{color:#ffcf70}.st-bad{color:#ff7a6b}
 .badge.warn{color:#ffcf70;border-color:rgba(255,207,112,.3);background:rgba(255,207,112,.08)}
 .badge.ice{color:#bfe3ff;border-color:rgba(191,227,255,.3);background:rgba(191,227,255,.08)}
@@ -563,6 +630,16 @@ text{paint-order:stroke;stroke:#16191d;stroke-width:4px;stroke-linejoin:round;fo
 .hotp{stroke:#ff5b4a}.coldp{stroke:#4a8dff}
 #vessel{transition:fill .5s}
 
+/* point de rosée (mode froid) */
+#dew{display:none}.coolmode #dew{display:inline}
+.coolmode #t_dhwm{visibility:hidden!important}
+#dewbox{fill:rgba(12,20,28,.94);stroke:var(--dc,#7fd6ff);stroke-width:1.8}
+.drop{fill:var(--dc,#7fd6ff)}
+#dew text{stroke-width:0;paint-order:normal}
+.coolmode #cflakes{display:none}
+.dewv{fill:#eef6ff;font-size:16px;font-weight:600}.dewm{fill:var(--dc,#7fd6ff);font-size:13px;font-weight:500}
+.narrow .dewv{font-size:calc(8.5px * var(--k,2))}.narrow .dewm{font-size:calc(7.5px * var(--k,2))}
+.badge.dew{color:var(--dc,#7fd6ff);border-color:color-mix(in srgb,var(--dc,#7fd6ff) 40%,transparent);background:color-mix(in srgb,var(--dc,#7fd6ff) 10%,transparent)}
 /* plancher */
 .house{fill:rgba(255,255,255,.035);stroke:var(--hc,#9aa3ad);stroke-width:2.2;stroke-linejoin:round;transition:stroke .6s}
 .chim{fill:none;stroke:var(--hc,#9aa3ad);stroke-width:2.2;stroke-linejoin:round}
@@ -629,6 +706,7 @@ class VitocalCard extends HTMLElement {
           <div class="chips">
             <span class="badge ice" id="b_frost">${this._t("b_frost")}</span>
             <span class="badge warn" id="b_cond">${this._t("b_cond")}</span>
+            <span class="badge dew" id="b_dew"></span>
             <span class="badge hot" id="b_otc">${this._t("b_otc")}</span>
             <button class="xbtn" id="b_xp" aria-pressed="false" title="${this._t("xp_title")}">Expert</button>
             <span class="pill" id="h_mode"><span class="dot"></span><span id="h_mode_t">—</span></span>
@@ -639,10 +717,11 @@ class VitocalCard extends HTMLElement {
         <div class="tiles" id="tiles">
           <div class="tile" data-e="power"><div class="tl">${this._t("k_elec")}</div><div class="tv" id="k_pow">—</div><div class="ts" id="k_pow_s">${this._t("k_inv")}</div></div>
           <div class="tile" data-e="thermal_power"><div class="tl">${this._t("k_th")}</div><div class="tv" id="k_th">—</div><div class="ts" id="k_th_s"></div></div>
-          <div class="tile" data-e="cop"><div class="tl">${this._t("k_cop")}</div><div class="tv" id="k_cop">—</div><div class="cop-bar"><i id="k_cop_b"></i></div></div>
+          <div class="tile" data-e="cop"><div class="tl" id="k_cop_l">${this._t("k_cop")}</div><div class="tv" id="k_cop">—</div><div class="cop-bar"><i id="k_cop_b"></i></div></div>
           <div class="tile" data-e="spf_total"><div class="tl">SCOP</div><div class="tv" id="k_spf">—</div><div class="ts" id="k_spf_s"></div></div>
           <div class="tile" data-e="energy_today"><div class="tl">${this._t("k_today")}</div><div class="tv" id="k_en">—</div><div class="ts" id="k_en_s"></div></div>
           <div class="tile" data-e="compressor_hours"><div class="tl">${this._t("k_comp")}</div><div class="tv" id="k_comp">—</div><div class="ts" id="k_comp_s"></div></div>
+          <div class="tile hide" data-e="humidity" id="k_dew_w"><div class="tl">${this._t("dew_title")}</div><div class="tv" id="k_dew">—</div><div class="ts" id="k_dew_s"></div></div>
         </div>
         <div class="xpanel">
           <div class="xph" id="x_head">${this._t("xp_head")}</div>
@@ -652,6 +731,28 @@ class VitocalCard extends HTMLElement {
             <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">${this._t("x_te")}</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
             <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">${this._t("x_tc")}</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
           </div>
+        </div>
+        <div class="apanel" id="apanel">
+          <div class="aph">${this._t("au_head")}</div>
+          <div class="arow" id="a_cond">
+            <svg class="aico" viewBox="0 0 24 24"><path d="M12 3c3 4.2 6 7.6 6 11.2a6 6 0 0 1-12 0C6 10.6 9 7.2 12 3z"/><path class="aic2" d="M9.2 14.6a2.9 2.9 0 0 0 2.8 2.9"/></svg>
+            <div class="amain" data-e="auto_cond_text">
+              <div class="at"><span class="an">${this._t("au_cond")}</span><span class="ast" id="a_cond_st"></span></div>
+              <div class="ad" id="a_cond_d"></div>
+              <div class="ax" id="a_cond_x"></div>
+            </div>
+            <button class="atog" id="a_cond_b" data-tog="auto_cond_switch"></button>
+          </div>
+          <div class="arow" id="a_ant">
+            <svg class="aico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path class="aic2" d="M12 9v4l2.6 1.6M9 3h6"/></svg>
+            <div class="amain" data-e="auto_ant_text">
+              <div class="at"><span class="an">${this._t("au_ant")}</span><span class="ast" id="a_ant_st"></span></div>
+              <div class="ad" id="a_ant_d"></div>
+              <div class="ax" id="a_ant_x"></div>
+            </div>
+            <button class="atog" id="a_ant_b" data-tog="auto_ant_switch"></button>
+          </div>
+          <div class="ahelp">${this._t("au_help")}</div>
         </div>
         </div>
         <div id="v_opt"><div class="obar" id="o_bar"></div><div id="o_body"></div><div class="vtip" id="vtip"></div></div>
@@ -666,6 +767,21 @@ class VitocalCard extends HTMLElement {
       try { localStorage.setItem("vitocal-card-expert", this._expert ? "1" : "0"); } catch (e) { /* ignore */ }
       this._applyLayout(); this._update();
     });
+    root.querySelectorAll(".atog").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const k = b.dataset.tog, id = this._eid(k);
+      if (!id || !this._hass) return;
+      const on = this._on(k);
+      // Désactiver la protection condensation = action de sécurité : deuxième clic de confirmation
+      if (on && k === "auto_cond_switch" && !b.classList.contains("confirm")) {
+        b.classList.add("confirm"); b.textContent = this._t("au_confirm");
+        clearTimeout(this._aConfirmT);
+        this._aConfirmT = setTimeout(() => { b.classList.remove("confirm"); this._update(); }, 4000);
+        return;
+      }
+      b.classList.remove("confirm"); clearTimeout(this._aConfirmT);
+      this._hass.callService(id.split(".")[0], on ? "turn_off" : "turn_on", { entity_id: id });
+    }));
     root.addEventListener("click", (ev) => {
       const el = ev.composedPath().find((n) => n.dataset && n.dataset.e);
       if (!el || el.closest && el.closest("#v_opt")) return;
@@ -740,6 +856,33 @@ class VitocalCard extends HTMLElement {
   _n(k) { const v = parseFloat(this._s(k)); return isNaN(v) ? null : v; }
   _on(k) { return this._s(k) === "on"; }
   _unit(k) { const s = this._st(k); return (s && s.attributes.unit_of_measurement) || ""; }
+  _nId(id) { const s = id && this._hass.states[id]; const v = s ? parseFloat(s.state) : NaN; return isNaN(v) ? null : v; }
+  // pièces utilisées pour le point de rosée : [{name, temp, hum}]
+  _dewRooms() {
+    const cfg = this._config, out = [];
+    const rt = this._eid("room_temp"), rh = this._eid("humidity");
+    if (rt && rh) out.push({ name: this._t("living"), temp: rt, hum: rh });
+    let extra = cfg.dew_rooms;
+    if (extra === false) extra = [];
+    else if (Array.isArray(extra)) extra = extra.map((r) => ({ name: r.name || r.temperature, temp: r.temperature, hum: r.humidity }));
+    else extra = VC_DEW_ROOMS.map(([name, temp, hum]) => ({ name, temp, hum }));
+    for (const r of extra) if (r.temp && r.hum && r.temp !== rt) out.push(r);
+    return out;
+  }
+  // point de rosée de la maison = moyenne des pièces, ou maximum (capteur direct prioritaire)
+  _dewInfo() {
+    const direct = this._n("dew_point");
+    const rooms = this._dewRooms().map((r) => {
+      const t = this._nId(r.temp), h = this._nId(r.hum);
+      return t != null && h != null ? { name: r.name, t, rh: h, td: vcDew(t, h) } : null;
+    }).filter((r) => r && r.td != null);
+    if (direct != null) return { td: direct, rooms, direct: true };
+    if (!rooms.length) return null;
+    const w = rooms.reduce((a, b) => (b.td > a.td ? b : a));
+    const avg = vcMean(rooms.map((r) => r.td)), rhAvg = vcMean(rooms.map((r) => r.rh));
+    if (this._config.dew_method === "max") return { td: w.td, name: w.name, rh: w.rh, rooms, max: w };
+    return { td: avg, name: rooms.length > 1 ? this._t("dew_avg", { n: rooms.length }) : w.name, rh: rhAvg, rooms, max: w };
+  }
 
   _f(v, d = 1) {
     if (v == null || isNaN(v)) return null;
@@ -1006,6 +1149,31 @@ class VitocalCard extends HTMLElement {
     this._var("room", "--hc", dRoom == null ? "#9aa3ad" : dRoom > 0.5 ? "#ff9a4d" : dRoom < -0.5 ? "#64b5f6" : "#6fdc8c");
     this._txt("t_prog", progTxt);
 
+    // --- point de rosée (mode rafraîchissement) ---
+    const coolMode = cooling || vMode === "cooling" || (climate && climate.state === "cool");
+    this.shadowRoot.querySelector("ha-card").classList.toggle("coolmode", !!coolMode);
+    const dew = coolMode ? this._dewInfo() : null;
+    this._cls("b_dew", "show", !!dew);
+    this._cls("k_dew_w", "hide", !dew);
+    if (dew) {
+      const mSafe = Number(cfg.dew_margin ?? 2);
+      const margin = cooling && wOn && sup != null ? sup - dew.td : null;
+      const st = margin == null ? "none" : margin < 0 ? "bad" : margin < mSafe ? "risk" : margin < mSafe + 1 ? "warn" : "ok";
+      const dc = { none: "#7fd6ff", ok: "#6fdc8c", warn: "#ffcf70", risk: "#ff9a4d", bad: "#ff5c5c" }[st];
+      const f1 = (v) => this._f(v, 1);
+      ["dew", "b_dew", "k_dew_w"].forEach((id) => this._var(id, "--dc", dc));
+      this._txt("t_dew", this._narrow ? `${f1(dew.td)}°` : `${this._t("dew_l")} ${f1(dew.td)} °C`);
+      this._txt("t_dewm", margin != null
+        ? (this._narrow ? `${margin >= 0 ? "+" : ""}${f1(margin)} K` : this._t("dew_margin", { m: f1(margin), s: this._t("dst_" + st) }))
+        : dew.rh != null ? `${this._narrow ? "" : `${this._t("hr")} `}${this._f(dew.rh, 0)} %` : null);
+      this._txt("b_dew", `${this._t("dew_l")} ${f1(dew.td)} °C${margin != null ? ` · ${this._t("margin_s", { m: f1(margin) })}` : ""}`);
+      this._html("k_dew", `${f1(dew.td)}<small>°C</small>`);
+      this._txt("k_dew_s", margin != null ? this._t("dew_sub_m", { m: f1(margin), s: f1(sup) })
+        : dew.name ? this._t("dew_sub_r", { n: dew.name, h: dew.rh != null ? this._f(dew.rh, 0) : "—" }) : "");
+      const tipRooms = (dew.rooms || []).map((r) => `${r.name} : ${f1(r.td)} °C (${this._f(r.t, 1)} °C · ${this._f(r.rh, 0)} %)`).join("\n");
+      const dg = this._$("dew"); if (dg) { let tt = dg.querySelector("title"); if (!tt) { tt = document.createElementNS("http://www.w3.org/2000/svg", "title"); dg.prepend(tt); } tt.textContent = tipRooms; }
+    }
+
     // --- tuiles ---
     if (this._config.show_stats !== false) {
       this._html("k_pow", power != null ? `${this._f(power, 0)}<small>W</small>` : "—");
@@ -1037,6 +1205,70 @@ class VitocalCard extends HTMLElement {
       this._txt("k_comp_s", starts != null ? `${this._t("starts_s", { n: this._f(starts, 0) })}${hrs && starts ? ` · ${this._t("h_per", { v: this._f(hrs / starts, 1) })}` : ""}` : "");
     }
     if (xp) this._updateExpert(compOn, cooling || defrostActive);
+    this._txt("k_cop_l", coolMode ? this._t("y_eer") : this._t("k_cop"));
+    this._updateAuto(!!coolMode, sup);
+  }
+
+  /* ---------- panneau « Automatismes » (package pac_vitocal.yaml) ---------- */
+  _updateAuto(coolMode, sup) {
+    const show = this._config.show_automations !== false;
+    const hasC = show && !!this._st("auto_cond_switch"), hasA = show && !!this._st("auto_ant_switch");
+    this._cls("apanel", "show", hasC || hasA);
+    this._cls("a_cond", "hide", !hasC);
+    this._cls("a_ant", "hide", !hasA);
+    if (!hasC && !hasA) return;
+    const f1 = (v) => this._f(v, 1);
+    const txt = (k) => { const v = this._s(k); return v && v.trim() ? v.trim() : null; };
+    const row = (p, st, cls, detail, expl, on) => {
+      const s = this._$(`a_${p}_st`); if (s) { s.textContent = st; s.className = `ast ${cls}`; }
+      this._var(`a_${p}`, "--ac", { off: "#7d8794", idle: "#7fb4d6", ok: "#6fdc8c", warn: "#ffcf70", stop: "#ff9a4d", warm: "#ffb36b" }[cls] || "#7d8794");
+      this._cls(`a_${p}`, "on", on);
+      this._txt(`a_${p}_d`, detail);
+      this._txt(`a_${p}_x`, expl || (on ? this._t("au_none") : null));
+      const b = this._$(`a_${p}_b`);
+      if (b && !b.classList.contains("confirm")) { b.textContent = this._t(on ? "au_disable" : "au_enable"); b.setAttribute("aria-pressed", on ? "true" : "false"); }
+    };
+    if (hasC) {
+      const on = this._on("auto_cond_switch");
+      const tm = this._st("auto_cond_timer");
+      const seuil = this._n("auto_cond_threshold") ?? Number(this._config.dew_margin ?? 2);
+      const duree = this._n("auto_cond_duration") ?? 60;
+      const cnt = this._n("auto_cond_count");
+      const cntTxt = cnt ? this._t("au_c_count", { c: this._f(cnt, 0) }) : "";
+      let st, cls, det;
+      if (tm && (tm.state === "active" || tm.state === "paused")) {
+        let rem = null, end = null;
+        if (tm.state === "active" && tm.attributes.finishes_at) { end = new Date(tm.attributes.finishes_at); rem = Math.max(0, (end - Date.now()) / 60000); }
+        else if (tm.attributes.remaining) { const [h, m, s2] = String(tm.attributes.remaining).split(":").map(Number); rem = h * 60 + m + (s2 || 0) / 60; }
+        st = this._t("au_stop"); cls = "stop";
+        det = rem != null ? this._t("au_c_stop", { r: this._f(Math.ceil(rem), 0), h: end ? end.toLocaleTimeString(this._lang() === "en" ? "en-GB" : "fr-FR", { hour: "2-digit", minute: "2-digit" }) : "—" }) + cntTxt : null;
+      } else if (!on) {
+        st = this._t("au_off"); cls = "off"; det = this._t("au_c_off");
+      } else if (!coolMode) {
+        st = this._t("au_idle"); cls = "idle"; det = this._t("au_c_idle", { d: this._f(duree, 0), s: f1(seuil) }) + cntTxt;
+      } else {
+        let m = this._n("auto_cond_margin");
+        if (m == null) { const dw = this._dewInfo(); if (dw && sup != null) m = sup - dw.td; }
+        st = this._t("au_watch"); cls = m != null && m < seuil + 1 ? "warn" : "ok";
+        det = m != null ? this._t("au_c_watch", { m: f1(m), s: f1(seuil) }) + cntTxt : this._t("au_c_idle", { d: this._f(duree, 0), s: f1(seuil) });
+      }
+      row("cond", st, cls, det, txt("auto_cond_text"), on);
+      // badge d'en-tête : la PAC est coupée par la protection
+      if (cls === "stop") { this._cls("b_cond", "show", true); this._txt("b_cond", this._t("au_stop_b")); }
+      else this._txt("b_cond", this._t("b_cond"));
+    }
+    if (hasA) {
+      const on = this._on("auto_ant_switch");
+      const bonus = this._n("auto_ant_bonus") || 0;
+      const dec = this._n("heating_curve_shift");
+      const d = dec != null ? this._f(dec, dec % 1 ? 1 : 0) : "—", base = dec != null ? this._f(dec - bonus, (dec - bonus) % 1 ? 1 : 0) : "—";
+      const h = this._n("auto_ant_horizon") ?? 2, sl = this._n("auto_ant_threshold") ?? 2;
+      let st, cls, det;
+      if (!on) { st = this._t("au_off"); cls = "off"; det = this._t("au_a_off", { d }); }
+      else if (bonus) { st = this._t("au_bonus", { b: (bonus > 0 ? "+" : "") + this._f(bonus, 0) }); cls = "warm"; det = this._t("au_a_bonus", { d, b: base, n: this._f(bonus, 0) }); }
+      else { st = this._t("au_on"); cls = "ok"; det = this._t("au_a_on", { d, h: this._f(h, 0), s: f1(sl) }); }
+      row("ant", st, cls, det, on ? txt("auto_ant_text") : null, on);
+    }
   }
 
   /* ---------- calculs frigorifiques (R290 par défaut) ---------- */
@@ -1200,6 +1432,41 @@ const VC_I18N = {
     sat_at: "saturation à {p} bar", te_liq: "≈ liquide évap. · BP ≈ {p} bar", tc_sc: "liquide + SR · HP ≈ {p} bar",
     m_out: "Ext.", m_sup: "Départ", m_dhw: "Ballon", m_pow: "Élec.", sh_heat: "Chauffage", sh_dhw: "ECS", sh_dhwc: "ECS · circ.", sh_cool: "Froid",
     sugg_head: "Suggestion",
+    dew_avg: "moyenne {n} sondes", y_eer: "EER",
+    au_head: "Automatismes", au_cond: "Protection condensation", au_ant: "Loi d'eau anticipée",
+    au_off: "Désactivée", au_idle: "En veille", au_watch: "Surveillance", au_stop: "PAC arrêtée", au_on: "Active", au_bonus: "Bonus {b} K", au_stop_b: "PAC arrêtée · rosée",
+    au_enable: "Activer", au_disable: "Désactiver", au_confirm: "Confirmer ?", au_none: "Aucune action pour l'instant.",
+    au_c_off: "Le rafraîchissement n'est pas coupé si l'eau du plancher approche du point de rosée.",
+    au_c_idle: "Agit seulement en rafraîchissement : coupe la PAC {d} min si départ − point de rosée passe sous {s} K.",
+    au_c_watch: "Marge départ − point de rosée : {m} K (seuil {s} K)", au_c_count: " · {c} arrêt(s) aujourd'hui",
+    au_c_stop: "Reprise automatique dans {r} min (vers {h})",
+    au_a_off: "Désactivée par défaut : la loi d'eau suit seulement ta courbe (décalage {d}).",
+    au_a_on: "Décalage {d}, aucun bonus. Bonus si la prévision à {h} h baisse d'au moins {s} °C.",
+    au_a_bonus: "Décalage {d} = ta base {b} + bonus {n} K, pour charger le plancher avant le froid.",
+    au_help: "Réglages : Paramètres › Appareils et services › Entrées (« PAC · … »). Chaque action est détaillée dans le Journal.",
+    dew_l: "Rosée", dew_title: "Point de rosée", dew_margin: "marge {m} K · {s}", margin_s: "marge {m} K", hr: "HR",
+    dst_ok: "OK", dst_warn: "limite", dst_risk: "faible", dst_bad: "condensation", dst_none: "",
+    dew_sub_m: "marge {m} K · départ {s} °C", dew_sub_r: "{n} · HR {h} %", living: "Pièce de vie", m_dew: "Rosée",
+    season_heat: "Chauffage", season_cool: "Rafraîchissement", d_season: "Été",
+    cdew_title: "Départ froid et point de rosée", cdew_sub: "Heures de rafraîchissement (moyennes horaires) : départ, point de rosée de la maison et marge de sécurité",
+    l_sup_c: "Départ froid", l_dew: "Point de rosée", l_safe: "Rosée + {m} K", y_c: "°C",
+    c_nocool: "Aucune heure de rafraîchissement sur la période.", c_nodew: "Pas de données d'humidité : point de rosée indisponible.",
+    c_bad: "Condensation probable : le départ est passé sous le point de rosée pendant {h} h.",
+    c_risk: "Marge de rosée faible (mini {m} K) : remonte le départ froid d'au moins {d} K.",
+    c_room: "Marge confortable (mini {m} K) : le départ froid peut descendre d'environ {d} K pour plus de fraîcheur.",
+    c_over: "Pièce {d} K sous la consigne de rafraîchissement : remonte la consigne ou le départ froid pour économiser.",
+    c_ok: "Rafraîchissement bien réglé : marge de rosée suffisante.",
+    cr_dew: "Point de rosée moyen {d} °C · départ moyen {s} °C", cr_min: "Marge mini {m} K (5 % des heures) · moyenne {a} K",
+    cr_below: "{h} h sous la marge de sécurité de {m} K", cr_room_hi: "Pièce {d} K au-dessus de la consigne de rafraîchissement ({c} °C)",
+    cr_room_lo: "Pièce {d} K sous la consigne de rafraîchissement ({c} °C)",
+    c_note: "Le départ froid se règle dans l'installation (température de départ en rafraîchissement) : la carte ne le modifie pas.",
+    c_since: "{h} h de rafraîchissement analysées",
+    csig_title: "Signature froid", csig_sub: "Électricité de rafraîchissement par jour selon la température extérieure moyenne",
+    csig_stats: "{s} kWh par °C en plus · rafraîchissement dès {t} °C",
+    eer_title: "EER selon la température extérieure", eer_sub: "EER journalier : froid produit (débit × ΔT) / électricité consommée",
+    eer_stats: "EER moyen {c} sur {d} jours · {g} par °C",
+    dly_title_c: "Consommation froid et température extérieure", dly_sub_c: "Électricité de rafraîchissement par jour et température extérieure moyenne du jour",
+    sol_stats_c: "{c} % de l'électricité PAC consommée pendant la production PV (borne haute) : le froid suit bien le soleil",
     st_auto: "Courbe pilotée par une automatisation ({e} activé) : suggestion en pause.",
     raw_hist: "Historique brut utilisé pour : {e} (pas de statistiques long terme, {d} j max). Ajoute un state_class pour garder un historique complet.",
     dly_title: "Consommation et température extérieure", dly_sub: "Électricité PAC par jour et température extérieure moyenne du jour",
@@ -1258,6 +1525,41 @@ const VC_I18N = {
     sat_at: "saturation at {p} bar", te_liq: "≈ evap. liquid · LP ≈ {p} bar", tc_sc: "liquid + SC · HP ≈ {p} bar",
     m_out: "Out", m_sup: "Flow", m_dhw: "Tank", m_pow: "Elec.", sh_heat: "Heating", sh_dhw: "DHW", sh_dhwc: "DHW · circ.", sh_cool: "Cooling",
     sugg_head: "Recommendation",
+    dew_avg: "average of {n} sensors", y_eer: "EER",
+    au_head: "Automations", au_cond: "Condensation protection", au_ant: "Forecast-anticipated heating curve",
+    au_off: "Disabled", au_idle: "Standby", au_watch: "Monitoring", au_stop: "Heat pump stopped", au_on: "Active", au_bonus: "Bonus {b} K", au_stop_b: "Stopped · dew point",
+    au_enable: "Enable", au_disable: "Disable", au_confirm: "Confirm?", au_none: "No action yet.",
+    au_c_off: "Cooling is not stopped when the floor water gets close to the dew point.",
+    au_c_idle: "Only acts in cooling: stops the heat pump for {d} min if flow − dew point drops below {s} K.",
+    au_c_watch: "Flow − dew point margin: {m} K (threshold {s} K)", au_c_count: " · {c} stop(s) today",
+    au_c_stop: "Automatic restart in {r} min (around {h})",
+    au_a_off: "Disabled by default: the heating curve follows your settings only (shift {d}).",
+    au_a_on: "Shift {d}, no bonus. Bonus when the {h} h forecast drops by {s} °C or more.",
+    au_a_bonus: "Shift {d} = your base {b} + {n} K bonus, to charge the floor before the cold.",
+    au_help: "Settings: Settings › Devices & services › Helpers (“PAC · …”). Every action is detailed in the Logbook.",
+    dew_l: "Dew point", dew_title: "Dew point", dew_margin: "margin {m} K · {s}", margin_s: "margin {m} K", hr: "RH",
+    dst_ok: "OK", dst_warn: "tight", dst_risk: "low", dst_bad: "condensation", dst_none: "",
+    dew_sub_m: "margin {m} K · flow {s} °C", dew_sub_r: "{n} · RH {h}%", living: "Living room", m_dew: "Dew",
+    season_heat: "Heating", season_cool: "Cooling", d_season: "Summer",
+    cdew_title: "Cooling flow and dew point", cdew_sub: "Cooling hours (hourly means): flow temperature, house dew point and safety margin",
+    l_sup_c: "Cooling flow", l_dew: "Dew point", l_safe: "Dew point + {m} K", y_c: "°C",
+    c_nocool: "No cooling hours in this period.", c_nodew: "No humidity data: dew point unavailable.",
+    c_bad: "Condensation likely: the flow went below the dew point for {h} h.",
+    c_risk: "Low dew point margin (min {m} K): raise the cooling flow temperature by at least {d} K.",
+    c_room: "Comfortable margin (min {m} K): the cooling flow could go about {d} K lower for more cooling.",
+    c_over: "Room {d} K below the cooling setpoint: raise the setpoint or the cooling flow to save energy.",
+    c_ok: "Cooling is well set: enough dew point margin.",
+    cr_dew: "Average dew point {d} °C · average flow {s} °C", cr_min: "Minimum margin {m} K (5% of hours) · average {a} K",
+    cr_below: "{h} h below the {m} K safety margin", cr_room_hi: "Room {d} K above the cooling setpoint ({c} °C)",
+    cr_room_lo: "Room {d} K below the cooling setpoint ({c} °C)",
+    c_note: "The cooling flow temperature is set in the heat pump installer menu: the card does not change it.",
+    c_since: "{h} h of cooling analysed",
+    csig_title: "Cooling signature", csig_sub: "Daily cooling electricity vs average outdoor temperature",
+    csig_stats: "{s} kWh per °C hotter · cooling starts around {t} °C",
+    eer_title: "EER vs outdoor temperature", eer_sub: "Daily EER: cooling produced (flow × ΔT) / electricity used",
+    eer_stats: "Average EER {c} over {d} days · {g} per °C",
+    dly_title_c: "Cooling consumption and outdoor temperature", dly_sub_c: "Cooling electricity per day and average outdoor temperature of the day",
+    sol_stats_c: "{c}% of heat pump electricity used during PV production (upper bound): cooling follows the sun",
     st_auto: "Curve driven by an automation ({e} is on): recommendation paused.",
     raw_hist: "Raw history used for: {e} (no long-term statistics, {d} days max). Add a state_class to keep full history.",
     dly_title: "Consumption and outdoor temperature", dly_sub: "Heat pump electricity per day and average outdoor temperature of the day",
@@ -1477,6 +1779,7 @@ const VcOptMixin = {
     if (this._config.show_optimization === false) tab = "schema";
     this._tab = tab;
     this._optDays = Number(this._config.optimization_days) || 30;
+    this._optSeason = ["heat", "cool"].includes(this._config.optimization_season) ? this._config.optimization_season : null; // null = automatique au premier chargement
     r.getElementById("tabs").addEventListener("click", (ev) => {
       const b = ev.target.closest("button[data-tab]");
       if (!b) return;
@@ -1485,7 +1788,16 @@ const VcOptMixin = {
     const opt = r.getElementById("v_opt");
     opt.addEventListener("click", (ev) => {
       const p = ev.target.closest("[data-days]");
-      if (p) { this._optDays = Number(p.dataset.days); this._optLoad(true); return; }
+      if (p) { this._optDays = p.dataset.days === "season" ? "season" : Number(p.dataset.days); this._optLoad(true); return; }
+      const ss = ev.target.closest("[data-season]");
+      if (ss) {
+        this._optSeason = ss.dataset.season;
+        const m = new Date().getMonth();
+        if (this._optSeason === "cool" && this._optDays !== "season" && (m < 4 || m > 8)) { this._optDays = "season"; this._optLoad(true); }
+        else if (this._optSeason === "heat" && this._optDays === "season") { this._optDays = 30; this._optLoad(true); }
+        else this._optRender();
+        return;
+      }
       if (ev.target.closest("#o_refresh")) { this._optLoad(true); return; }
       if (ev.target.closest("#o_apply")) { this._optConfirm = true; this._optRender(); return; }
       if (ev.target.closest("#o_cancel")) { this._optConfirm = false; this._optRender(); return; }
@@ -1552,15 +1864,28 @@ const VcOptMixin = {
   },
 
   async _optFetch() {
-    const hass = this._hass, days = this._optDays;
-    const now = new Date();
-    const start = new Date(now.getTime() - days * 86400000);
+    const hass = this._hass;
+    if (!this._optSeasonInit) {
+      this._optSeasonInit = true;
+      const m = new Date().getMonth();
+      if (!this._optSeason) { const S0 = this._computeState(); this._optSeason = S0.cooling || S0.vMode === "cooling" || (m >= 5 && m <= 7) ? "cool" : "heat"; }
+      if (this._optSeason === "cool" && (m < 4 || m > 8)) this._optDays = "season"; // hors saison : dernier été
+    }
+    let now = new Date(), start, days;
+    if (this._optDays === "season") {
+      let y = now.getFullYear(); if (now.getMonth() < 4) y -= 1;
+      start = new Date(y, 4, 1);
+      now = new Date(Math.min(now.getTime(), new Date(y, 9, 1).getTime()));
+      days = Math.round((now - start) / 86400000);
+    } else { days = this._optDays; start = new Date(now.getTime() - days * 86400000); }
+    this._optRangeDays = days;
     const yearStart = new Date(now.getFullYear() - 1, now.getMonth(), 1);
     const id = (k) => this._eid(k);
     const hourlyKeys = ["outside_temp", "supply_temp", "return_temp", "room_temp", "power", "thermal_power", "pv_power", "flow"];
     const dailyKeys = ["outside_temp", "energy_heating_today", "energy_dhw_today", "energy_cooling_today", "energy_today", "compressor_hours", "compressor_starts"];
     const monthKeys = ["energy_heating_today", "energy_dhw_today", "energy_cooling_today", "energy_today"];
-    const ids = (keys) => [...new Set(keys.map(id).filter(Boolean))];
+    const dewIds = [this._eid("dew_point"), ...this._dewRooms().flatMap((r) => [r.temp, r.hum])].filter(Boolean);
+    const ids = (keys) => [...new Set([...keys.map(id).filter(Boolean), ...(keys === hourlyKeys ? dewIds : [])])];
     const units = { energy: "kWh", power: "W", temperature: "°C" };
     const call = (msg) => hass.callWS(msg);
     const allIds = ids([...hourlyKeys, ...dailyKeys]);
@@ -1586,7 +1911,7 @@ const VcOptMixin = {
         if (rs.length) { hourly[sid] = rs; rawHist.push({ sid, days: Math.round((now.getTime() - rs[0].start) / 86400000) }); }
       }
     }
-    return { at: Date.now(), days, start: start.getTime(), hourly, daily, monthly, yearDaily, hist, metaUnit, rawHist };
+    return { at: Date.now(), days, start: start.getTime(), end: now.getTime(), hourly, daily, monthly, yearDaily, hist, metaUnit, rawHist };
   },
 
   /* indexe des séries statistiques par horodatage */
@@ -1598,6 +1923,13 @@ const VcOptMixin = {
       const v = row[field];
       if (v != null && isFinite(v)) out.set(vcTs(row.start), v);
     }
+    return out;
+  },
+
+  _optSeriesId(block, sid, field) {
+    const out = new Map();
+    if (!sid || !block || !block[sid]) return out;
+    for (const row of block[sid]) { const v = row[field]; if (v != null && isFinite(v)) out.set(vcTs(row.start), v); }
     return out;
   },
 
@@ -1660,7 +1992,7 @@ const VcOptMixin = {
     const dDhw = Dm("energy_dhw_today", "change"), dHrs = Dm("compressor_hours", "change"), dSt = Dm("compressor_starts", "change");
     const dayKeys = [...new Set([...dOut.keys(), ...dHeat.keys(), ...dSt.keys()])].sort((a, b) => a - b);
     // jour en cours exclu (incomplet)
-    const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+    const today0 = new Date(Math.min(Date.now(), D.end || Date.now())); if (!D.end || D.end >= Date.now() - 3600000) today0.setHours(0, 0, 0, 0);
     const fullDays = dayKeys.filter((t) => t < today0.getTime());
 
     // consommation journalière et température moyenne
@@ -1701,6 +2033,44 @@ const VcOptMixin = {
     A.copCalc = thCalc;
     A.cop = [...byDay.entries()].filter(([k, e]) => e.el > 1 && e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: clamp(e.th / e.el, 0, 9) }));
     A.copReg = A.cop.length >= 5 ? vcLinReg(A.cop.map((p) => [p.x, p.y])) : null;
+
+    // ---- rafraîchissement : point de rosée horaire, heures de froid, EER, signature froid ----
+    const dewH = new Map();
+    const dDirect = this._optSeriesId(D.hourly, this._eid("dew_point"), "mean");
+    if (dDirect.size) for (const [t, v] of dDirect) dewH.set(t, v);
+    else {
+      const rs = this._dewRooms().map((r) => ({ t: this._optSeriesId(D.hourly, r.temp, "mean"), h: this._optSeriesId(D.hourly, r.hum, "mean") }));
+      const keysT = new Set(); rs.forEach((r) => r.t.forEach((_, k) => keysT.add(k)));
+      for (const t of keysT) {
+        const v = rs.map((r) => { const a = r.t.get(t), b = r.h.get(t); return a != null && b != null ? vcDew(a, b) : null; }).filter((x) => x != null);
+        if (v.length) dewH.set(t, cfg.dew_method === "max" ? Math.max(...v) : vcMean(v));
+      }
+    }
+    const coolH = [];
+    for (const [t, s] of sup) {
+      const p = pw.get(t), o = out.get(t), rm = room.get(t);
+      if (p != null && p > 150 && o != null && o > 15 && s < 22 && (rm == null || s < rm - 1)) {
+        coolH.push({ t, sup: s, dew: dewH.has(t) ? dewH.get(t) : null, out: o, room: rm ?? null, p, f: flow.get(t), r: ret.get(t) });
+      }
+    }
+    coolH.sort((a, b) => a.t - b.t);
+    A.cool = { hours: coolH, hasDew: dewH.size > 0, safe: Number(cfg.dew_margin ?? 2) };
+    const eerDay = new Map();
+    for (const h of coolH) {
+      const d0 = new Date(h.t); d0.setHours(0, 0, 0, 0);
+      const e = eerDay.get(d0.getTime()) || { el: 0, th: 0 };
+      e.el += h.p / 1000;
+      if (h.f != null && h.r != null && h.f > 0) e.th += h.f * 1.163 * Math.abs(h.r - h.sup);
+      eerDay.set(d0.getTime(), e);
+    }
+    A.eer = [...eerDay.entries()].filter(([k, e]) => e.el > 0.4 && e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: clamp(e.th / e.el, 0, 12) }));
+    A.eerReg = A.eer.length >= 5 ? vcLinReg(A.eer.map((p) => [p.x, p.y])) : null;
+    const dCool = Dm("energy_cooling_today", "change");
+    A.coolDaily = fullDays.filter((t) => dCool.has(t) || dOut.has(t)).map((t) => ({ t, out: dOut.get(t) ?? null, cool: Math.max(0, dCool.get(t) || 0) }));
+    A.csig = fullDays.filter((t) => dOut.has(t) && dCool.has(t)).map((t) => ({ t, x: dOut.get(t), y: Math.max(0, dCool.get(t)) }));
+    const cfit = A.csig.filter((p) => p.x > 16 && p.y > 0.2).map((p) => [p.x, p.y]);
+    A.csigReg = cfit.length >= 5 ? vcLinReg(cfit) : null;
+    A.csug = this._optCoolSuggest(A);
 
     // profil horaire PAC / PV
     const prof = Array.from({ length: 24 }, () => ({ pac: [], pv: [], dhw: 0 }));
@@ -1750,9 +2120,10 @@ const VcOptMixin = {
   _optSuggest(A, devPts, days) {
     const c = A.curve, S = { reasons: [], status: "insufficient" };
     if (c.slope == null || c.shift == null) { S.status = "noentity"; return S; }
-    if (this._eid("curve_automation") && this._on("curve_automation")) {
-      const st = this._st("curve_automation");
-      S.status = "auto"; S.autoName = (st && st.attributes.friendly_name) || this._eid("curve_automation");
+    const autoK = ["auto_ant_switch", "curve_automation"].find((k) => this._eid(k) && this._on(k));
+    if (autoK) {
+      const st = this._st(autoK);
+      S.status = "auto"; S.autoName = (st && st.attributes.friendly_name) || this._eid(autoK);
       return S;
     }
     const now = Date.now();
@@ -1834,6 +2205,31 @@ const VcOptMixin = {
     return this._optConfidence(S, A, spread);
   },
 
+  _optCoolSuggest(A) {
+    const C = A.cool, S = { reasons: [] }, f1 = (v) => this._f(v, 1);
+    if (!C.hours.length) { S.status = "nocool"; return S; }
+    const withDew = C.hours.filter((h) => h.dew != null);
+    if (!withDew.length) { S.status = "nodew"; return S; }
+    const m = C.safe;
+    const margins = withDew.map((h) => h.sup - h.dew);
+    const p5 = vcQuantile(margins, 0.05), mAvg = vcMean(margins);
+    const below = margins.filter((x) => x < m).length, under = margins.filter((x) => x < 0).length;
+    const setC = this._n("normal_cooling_temp") ?? 25;
+    const rooms = C.hours.filter((h) => h.room != null).map((h) => h.room - setC);
+    const devC = rooms.length ? vcMean(rooms) : null;
+    S.reasons.push(this._t("cr_dew", { d: f1(vcMean(withDew.map((h) => h.dew))), s: f1(vcMean(withDew.map((h) => h.sup))) }));
+    S.reasons.push(this._t("cr_min", { m: f1(p5), a: f1(mAvg) }));
+    if (below) S.reasons.push(this._t("cr_below", { h: below, m: f1(m) }));
+    if (devC != null && Math.abs(devC) >= 0.3) S.reasons.push(this._t(devC > 0 ? "cr_room_hi" : "cr_room_lo", { d: f1(Math.abs(devC)), c: this._f(setC, 0) }));
+    if (under > 0) { S.status = "bad"; S.head = this._t("c_bad", { h: under }); }
+    else if (p5 < m) { S.status = "risk"; S.head = this._t("c_risk", { m: f1(p5), d: this._f(Math.max(0.5, m - p5), 1) }); }
+    else if (devC != null && devC < -0.5) { S.status = "over"; S.head = this._t("c_over", { d: f1(-devC) }); }
+    else if (devC != null && devC > 0.5 && p5 > m + 2) { S.status = "room"; S.head = this._t("c_room", { m: f1(p5), d: this._f(Math.floor(p5 - m - 1) || 1, 0) }); }
+    else { S.status = "ok"; S.head = this._t("c_ok"); }
+    S.hours = C.hours.length;
+    return S;
+  },
+
   _optConfidence(S, A, spread) {
     const days = A.heatHours / 24;
     S.conf = A.heatHours >= 240 && spread >= 6 ? "high" : A.heatHours >= 96 ? "med" : "low";
@@ -1865,8 +2261,12 @@ const VcOptMixin = {
     const bar = this.shadowRoot.getElementById("o_bar");
     const D = this._optData;
     const time = D && D.at ? new Date(D.at).toLocaleTimeString(vcLang(this._hass, this._config), { hour: "2-digit", minute: "2-digit" }) : "";
+    const seas = this._optSeason || "heat";
     bar.innerHTML = `
-      <div class="seg" role="group">${[14, 30, 90].map((n) => `<button data-days="${n}" aria-pressed="${this._optDays === n}">${t("d", { n })}</button>`).join("")}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <div class="seg" role="group">${["heat", "cool"].map((k) => `<button data-season="${k}" aria-pressed="${seas === k}">${t("season_" + k)}</button>`).join("")}</div>
+      <div class="seg" role="group">${[14, 30, 90, ...(seas === "cool" ? ["season"] : [])].map((n) => `<button data-days="${n}" aria-pressed="${this._optDays === n}">${n === "season" ? t("d_season") : t("d", { n })}</button>`).join("")}</div>
+      </div>
       <div style="display:flex;gap:10px;align-items:center"><span class="omuted">${this._optLoading ? t("loading") : time ? t("updated", { t: time }) : ""}</span>
       <button class="obtn" id="o_refresh">${t("refresh")}</button></div>`;
     if (this._optLoading && !D) { el.innerHTML = `<div class="onote">${t("loading")}</div>`; return; }
@@ -1882,6 +2282,16 @@ const VcOptMixin = {
     el.innerHTML = `
       ${A.missing.length ? `<div class="onote" style="padding:4px 0 10px;text-align:left">${t("nodata", { e: A.missing.join(", ") })}</div>` : ""}
       ${A.rawHist.length ? `<div class="onote" style="padding:0 2px 10px;text-align:left">${t("raw_hist", { e: A.rawHist.map((r) => r.sid).join(", "), d: Math.max(...A.rawHist.map((r) => r.days)) })}</div>` : ""}
+      ${seas === "cool" ? `
+      <div class="opanel wide">${this._optCoolDewPanel(A)}</div>
+      <div class="ogrid" style="margin-top:12px">
+        <div class="opanel wide">${this._optDlyPanel(A, "cool")}</div>
+        <div class="opanel">${this._optCsigPanel(A)}</div>
+        <div class="opanel">${this._optEerPanel(A)}</div>
+        <div class="opanel">${this._optCycPanel(A)}</div>
+        <div class="opanel">${this._optSolPanel(A, "cool")}</div>
+        <div class="opanel wide">${this._optMonPanel(A)}</div>
+      </div>` : `
       <div class="opanel wide">${this._optCurvePanel(A)}</div>
       <div class="ogrid" style="margin-top:12px">
         <div class="opanel wide">${this._optDlyPanel(A)}</div>
@@ -1890,7 +2300,7 @@ const VcOptMixin = {
         <div class="opanel">${this._optCycPanel(A)}</div>
         <div class="opanel">${this._optSolPanel(A)}</div>
         <div class="opanel wide">${this._optMonPanel(A)}</div>
-      </div>`;
+      </div>`}`;
   },
 
   _optCurvePanel(A) {
@@ -1967,14 +2377,17 @@ const VcOptMixin = {
       </div>`;
   },
 
-  _optDlyPanel(A) {
+  _optDlyPanel(A, season) {
     const t = (k, v) => this._t(k, v), f = (v, d = 1) => this._f(v, d);
-    const Dl = A.daily.slice(-this._optDays);
-    if (Dl.length < 2) return `<div class="ot">${t("dly_title")}</div><div class="onote">${t("nodata_short")}</div>`;
+    const cool = season === "cool";
+    const Dl = (cool ? A.coolDaily.map((d) => ({ t: d.t, out: d.out, heat: d.cool, dhw: 0 })) : A.daily).slice(-(this._optRangeDays || 30));
+    const T1 = cool ? t("dly_title_c") : t("dly_title"), T2 = cool ? t("dly_sub_c") : t("dly_sub");
+    const C1 = cool ? VC_SERIES.cooling : VC_SERIES.heating, L1 = cool ? t("cooling") : t("heating");
+    if (Dl.length < 2 || (cool && !Dl.some((d) => d.heat > 0))) return `<div class="ot">${T1}</div><div class="onote">${t("nodata_short")}</div>`;
     const lang = vcLang(this._hass, this._config);
     const cats = Dl.map((d) => new Date(d.t).toLocaleDateString(lang, { day: "numeric", month: "numeric" }));
     const hasDhw = Dl.some((d) => d.dhw > 0);
-    const tipOf = (d, i) => `${cats[i]}${d.out != null ? ` · ${t("t_mean_s")} ${f(d.out)} °C` : ""}\n${t("heating")}: ${f(d.heat)} kWh${hasDhw ? `\n${t("dhw")}: ${f(d.dhw)} kWh` : ""}\n${t("total")}: ${f(d.heat + d.dhw)} kWh`;
+    const tipOf = (d, i) => `${cats[i]}${d.out != null ? ` · ${t("t_mean_s")} ${f(d.out)} °C` : ""}\n${L1}: ${f(d.heat)} kWh${hasDhw ? `\n${t("dhw")}: ${f(d.dhw)} kWh` : ""}\n${t("total")}: ${f(d.heat + d.dhw)} kWh`;
     const W = this._wWide || 900;
     const bars = vcPlot({
       w: W, h: 190, aria: t("dly_title"), x: { cats, maxLabels: 16 },
@@ -1983,7 +2396,7 @@ const VcOptMixin = {
         const w = Math.max(3, Math.min(30, bw - 3)), x = sx(i) - w / 2, tip = tipOf(d, i);
         let s = `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
         const hTop = sy(d.heat);
-        s += vcBar(x, hTop, w, y0 - hTop, VC_SERIES.heating, tip, !(hasDhw && d.dhw > 0));
+        s += vcBar(x, hTop, w, y0 - hTop, C1, tip, !(hasDhw && d.dhw > 0));
         if (hasDhw && d.dhw > 0) { const top = sy(d.heat + d.dhw); s += vcBar(x, top, w, Math.max(0, hTop - top - (d.heat > 0 ? 2 : 0)), VC_SERIES.dhw, tip, true); }
         return s;
       }).join(""),
@@ -2004,10 +2417,64 @@ const VcOptMixin = {
       },
     });
     const kAvg = vcMean(Dl.map((d) => d.heat + d.dhw)), tAvg = vcMean(outs);
-    const legend = `<div class="leg"><span><i style="background:${VC_SERIES.heating}"></i>${t("heating")}</span>${hasDhw ? `<span><i style="background:${VC_SERIES.dhw}"></i>${t("dhw")}</span>` : ""}</div>`;
-    return `<div class="ot">${t("dly_title")}</div><div class="os">${t("dly_sub")}</div>${legend}${bars}
+    const legend = `<div class="leg"><span><i style="background:${C1}"></i>${L1}</span>${hasDhw ? `<span><i style="background:${VC_SERIES.dhw}"></i>${t("dhw")}</span>` : ""}</div>`;
+    return `<div class="ot">${T1}</div><div class="os">${T2}</div>${legend}${bars}
       ${line ? `<div class="os" style="margin:6px 0 0">${t("t_mean")}</div>${line}` : ""}
       ${kAvg != null && tAvg != null ? `<div class="ostat">${t("dly_stats", { k: f(kAvg), t: f(tAvg) })}</div>` : ""}`;
+  },
+
+  _optCoolDewPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 1) => this._f(v, d), C = A.cool, S = A.csug;
+    const H = C.hours.filter((h) => h.dew != null);
+    let chart;
+    if (!H.length) chart = `<div class="onote">${t(S.status === "nodew" ? "c_nodew" : "c_nocool")}</div>`;
+    else {
+      const step = Math.ceil(H.length / Math.max(60, Math.floor((this._wCurve || 600) / 3)));
+      const P = H.filter((_, i) => i % step === 0);
+      const lang = vcLang(this._hass, this._config);
+      const cats = P.map((h) => new Date(h.t).toLocaleDateString(lang, { day: "numeric", month: "numeric" }));
+      const ys = P.flatMap((h) => [h.sup, h.dew, h.dew + C.safe]);
+      chart = vcPlot({
+        w: this._wCurve || 620, h: 270, aria: t("cdew_title"), x: { cats, maxLabels: 8, labelW: 60 },
+        y: { min: Math.min(...ys) - 1, max: Math.max(...ys) + 1, label: t("y_c"), n: 5 },
+        layers: ({ sx, sy, bw, m, ph }) => {
+          let s = `<path d="${vcPath(P.map((h, i) => [sx(i), sy(h.dew + C.safe)]))}" fill="none" stroke="${VC_SERIES.pv}" stroke-width="1.6" stroke-dasharray="5 4" opacity=".7"/>`;
+          s += `<path d="${vcPath(P.map((h, i) => [sx(i), sy(h.dew)]))}" fill="none" stroke="${VC_SERIES.pv}" stroke-width="2.2"/>`;
+          s += `<path d="${vcPath(P.map((h, i) => [sx(i), sy(h.sup)]))}" fill="none" stroke="${VC_SERIES.cooling}" stroke-width="2.2"/>`;
+          P.forEach((h, i) => {
+            const mg = h.sup - h.dew, d = new Date(h.t);
+            if (mg < C.safe) s += `<circle cx="${sx(i)}" cy="${sy(h.sup)}" r="3.5" fill="${mg < 0 ? "#ff5c5c" : "#ff9a4d"}" pointer-events="none"/>`;
+            const tip = `${d.toLocaleDateString(lang)} ${d.getHours()}h\n${t("l_sup_c")}: ${f(h.sup)} °C\n${t("l_dew")}: ${f(h.dew)} °C\n${t("margin_s", { m: f(mg) })}${h.room != null ? `\n${t("m_out") === "Out" ? "Room" : "Pièce"}: ${f(h.room)} °C` : ""}`;
+            s += `<rect class="col" x="${sx(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+          });
+          return s;
+        },
+      });
+    }
+    const legend = `<div class="leg"><span><i class="ln" style="background:${VC_SERIES.cooling}"></i>${t("l_sup_c")}</span><span><i class="ln" style="background:${VC_SERIES.pv}"></i>${t("l_dew")}</span><span><i class="dash" style="border-color:${VC_SERIES.pv}"></i>${t("l_safe", { m: f(C.safe) })}</span></div>`;
+    const cls = { ok: "ok", room: "ok", over: "wait", risk: "wait", bad: "wait", nocool: "wait", nodew: "wait" }[S.status] || "";
+    const head = S.head || t(S.status === "nodew" ? "c_nodew" : "c_nocool");
+    const reasons = (S.reasons || []).map((r) => `<li>${vcEsc(r)}</li>`).join("");
+    return `<div class="ot">${t("cdew_title")}</div><div class="os">${t("cdew_sub")}</div>
+      <div class="osug"><div>${legend}${chart}</div>
+        <div class="sugbox"><div class="sugh">${t("sugg_head")}</div><div class="sugv ${cls}">${vcEsc(head)}</div>
+          ${reasons ? `<ul class="sugr">${reasons}</ul>` : ""}
+          <div class="cur">${t("c_note")}</div>${S.hours ? `<div class="cur">${t("c_since", { h: S.hours })}</div>` : ""}</div></div>`;
+  },
+
+  _optCsigPanel(A) {
+    const t = (k, v) => this._t(k, v), reg = A.csigReg;
+    const ok = reg && reg.b > 0;
+    const stat = ok ? `<div class="ostat">${t("csig_stats", { s: this._f(reg.b, 2), t: this._f(clamp(-reg.a / reg.b, 10, 35), 0) })}</div>` : "";
+    const pts = A.csig.filter((p) => p.y > 0 || p.x > 16);
+    return `<div class="ot">${t("csig_title")}</div><div class="os">${t("csig_sub")}</div>${this._optScatter(pts, ok ? reg : null, { color: VC_SERIES.cooling, yLabel: t("y_kwh_day"), y0: 0, aria: t("csig_title"), regMin: ok ? -reg.a / reg.b : null })}${stat}`;
+  },
+
+  _optEerPanel(A) {
+    const t = (k, v) => this._t(k, v);
+    const avg = vcMean(A.eer.map((p) => p.y));
+    const stat = A.eer.length >= 3 ? `<div class="ostat">${t("eer_stats", { c: this._f(avg, 1), d: A.eer.length, g: A.eerReg ? (Math.abs(A.eerReg.b) < 0.005 ? "±0" : `${A.eerReg.b > 0 ? "+" : ""}${this._f(A.eerReg.b, 2)}`) : "—" })}</div>` : "";
+    return `<div class="ot">${t("eer_title")}</div><div class="os">${t("eer_sub")}</div>${this._optScatter(A.eer, A.eerReg, { color: VC_SERIES.cooling, yLabel: t("y_eer"), y0: 0, aria: t("eer_title") })}${stat}`;
   },
 
   _optScatter(pts, reg, o) {
@@ -2052,7 +2519,7 @@ const VcOptMixin = {
 
   _optCycPanel(A) {
     const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
-    const C = A.cyc.slice(-Math.min(A.cyc.length, this._optDays));
+    const C = A.cyc.slice(-Math.min(A.cyc.length, this._optRangeDays || 30));
     if (C.length < 2) return `<div class="ot">${t("cyc_title")}</div><div class="onote">${t("nodata_short")}</div>`;
     const lang = vcLang(this._hass, this._config);
     const cats = C.map((d) => new Date(d.t).toLocaleDateString(lang, { day: "numeric", month: "numeric" }));
@@ -2081,7 +2548,7 @@ const VcOptMixin = {
       <div class="ostat${warn ? " warn" : ""}">${t("cyc_stats", { s: f(ms, 1), m: mc != null ? f(mc, 0) : "—", h: mh != null ? f(mh, 1) : "—" })}${warn ? ` · ${t("cyc_warn")}` : ""}</div>`;
   },
 
-  _optSolPanel(A) {
+  _optSolPanel(A, season) {
     const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
     const P = A.prof;
     if (!P.some((x) => x.pac != null)) return `<div class="ot">${t("sol_title")}</div><div class="onote">${t("nodata_short")}</div>`;
@@ -2110,8 +2577,8 @@ const VcOptMixin = {
     });
     const legend = `<div class="leg"><span><i class="ln" style="background:${VC_SERIES.heating}"></i>${t("pac")}</span>${A.hasPv ? `<span><i class="ln" style="background:${VC_SERIES.pv}"></i>${t("pv")}</span>` : ""}${dhwMax ? `<span><i style="background:${VC_SERIES.dhw}"></i>${t("dhw_h")}</span>` : ""}</div>`;
     let stat = "";
-    if (A.solarShare != null) stat += `<div class="ostat">${t("sol_stats", { c: f(A.solarShare, 0) })}</div>`;
-    if (A.hasPv && A.dhwHour != null) {
+    if (A.solarShare != null) stat += `<div class="ostat">${t(season === "cool" ? "sol_stats_c" : "sol_stats", { c: f(A.solarShare, 0) })}</div>`;
+    if (A.hasPv && A.dhwHour != null && season !== "cool") {
       const inPeak = A.dhwHour >= A.pvPeak[0] && A.dhwHour < A.pvPeak[1];
       stat += `<div class="ostat${inPeak ? "" : " warn"}">${inPeak ? t("sol_ok") : t("sol_tip", { h: A.dhwHour, a: A.pvPeak[0], b: A.pvPeak[1], k: A.dhwPerDay != null ? this._f(A.dhwPerDay, 1) : "—" })}</div>`;
     }
@@ -2268,9 +2735,10 @@ class VitocalMiniCard extends VitocalCard {
             <div class="mstats">
               <div class="ms" data-e="outside_temp"><div class="l">${this._t("m_out")}</div><div class="v" id="m_out">—</div></div>
               <div class="ms" data-e="supply_temp"><div class="l">${this._t("m_sup")}</div><div class="v" id="m_sup">—</div></div>
-              <div class="ms" data-e="dhw_temp"><div class="l">${this._t("m_dhw")}</div><div class="v" id="m_dhw">—</div></div>
+              <div class="ms" data-e="dhw_temp" id="m_dhw_w"><div class="l">${this._t("m_dhw")}</div><div class="v" id="m_dhw">—</div></div>
+              <div class="ms hide" data-e="humidity" id="m_dew_w"><div class="l">${this._t("m_dew")}</div><div class="v" id="m_dew">—</div></div>
               <div class="ms" data-e="power" id="m_pow_w"><div class="l">${this._t("m_pow")}</div><div class="v" id="m_pow">—</div></div>
-              <div class="ms" data-e="cop" id="m_cop_w"><div class="l">COP</div><div class="v" id="m_cop">—</div></div>
+              <div class="ms" data-e="cop" id="m_cop_w"><div class="l" id="m_cop_l">COP</div><div class="v" id="m_cop">—</div></div>
             </div>
           </div>
         </div>
@@ -2340,6 +2808,17 @@ class VitocalMiniCard extends VitocalCard {
     this._html("m_pow", power != null ? `${this._f(power, 0)}<small>W</small>` : "—");
     this._html("m_cop", cop != null ? this._f(cop, 1) : "—");
     this._cls("m_cop_w", "hide", !(compOn && cop != null));
+    const coolMode = cooling || S.vMode === "cooling" || (S.climate && S.climate.state === "cool");
+    const dew = coolMode ? this._dewInfo() : null;
+    this._txt("m_cop_l", coolMode ? "EER" : "COP");
+    this._cls("m_dew_w", "hide", !dew);
+    this._cls("m_dhw_w", "hide", !!dew);
+    if (dew) {
+      const margin = cooling && pumpOn && sup != null ? sup - dew.td : null;
+      const mSafe = Number(this._config.dew_margin ?? 2);
+      const col = margin == null ? "#7fd6ff" : margin < 0 ? "#ff5c5c" : margin < mSafe ? "#ff9a4d" : margin < mSafe + 1 ? "#ffcf70" : "#6fdc8c";
+      this._html("m_dew", `<span style="color:${col}">${this._f(dew.td, 1)}<small>°</small></span>`);
+    }
   }
 }
 
