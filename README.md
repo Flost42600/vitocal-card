@@ -92,6 +92,7 @@ The recommendation changes **one parameter at a time** (slope ±1 step, shift ±
 - **Consumption and outdoor temperature**: heating and DHW electricity per day (stacked bars) with the day's average outdoor temperature aligned underneath.
 - **Energy signature**: daily heating electricity vs average outdoor temperature, with a trend line, kWh per °C and the balance temperature (where heating stops).
 - **COP vs outdoor temperature**: daily COP (heat produced / electricity). Heat comes from `thermal_power`, or from flow × 1.163 × ΔT when that sensor is missing.
+- **Heat output vs outdoor temperature**: daily average output (the house's heat demand) and hourly means while heating, DHW excluded. The trend is extended to the design temperature (`base_temp`, −10 °C by default) to estimate the output needed in the coldest weather; with `heat_pump_power` the card compares it with the demand and shows below which temperature the backup heater may run. In cooling: cooling output vs outdoor temperature.
 - **Starts and cycles**: starts per day and average cycle length (two charts, no dual axis), runtime per day, short-cycling warning under 20 min.
 - **Heat pump and solar**: average hourly profile of heat pump power vs PV production, share of heat pump electricity used during PV production, and a suggestion to move DHW heating into the solar peak.
 - **Monthly summary**: heating / DHW / cooling electricity per month, cost at the current price, kWh per heating degree-day (base 17 °C).
@@ -172,6 +173,8 @@ show_stats: true
 show_optimization: true    # Diagram / Optimization tabs
 optimization_days: 30      # default period: 14, 30 or 90
 hdd_base: 17               # °C: base for heating degree-days
+base_temp: -10             # °C: design outdoor temperature for your area (heat output chart)
+heat_pump_power: 6         # kW: your heat pump's output, optional (comparison line)
 curve_automation: input_boolean.my_curve_automation   # optional: pauses the recommendation while on
 optimization_season: auto  # heat, cool or auto (from the current mode and season)
 dew_margin: 2              # K: safety margin flow − dew point

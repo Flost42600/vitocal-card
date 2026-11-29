@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.6.1
+ * Version 1.7.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.6.1";
+const VC_VERSION = "1.7.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -1495,6 +1495,17 @@ const VC_I18N = {
     y_kwh_day: "kWh/jour", sig_stats: "{s} kWh par °C en moins · arrêt du chauffage vers {t} °C",
     cop_title: "COP selon la température extérieure", cop_sub: "COP journalier : chaleur produite / électricité consommée",
     y_cop: "COP", cop_stats: "COP moyen {c} sur {d} jours · {g} par °C", cop_calc: "chaleur calculée débit × ΔT",
+    pth_title: "Puissance thermique selon la température extérieure", pth_sub: "Puissance moyenne du jour (= besoin de chaleur de la maison) et moyennes horaires quand la PAC chauffe, ECS exclue",
+    pth_day: "Moyenne du jour", pth_hour: "Moyenne horaire en chauffe", pth_trend: "Tendance (pointillé : prolongée)", y_kw: "kW",
+    pth_base: "T. de base {t} °C", pth_nom: "PAC {p} kW",
+    pth_stats: "Besoin ≈ {b} kW à {tb} °C (température de base), {z} kW à 0 °C · {s} kW par °C en moins · plus de chauffage vers {x} °C",
+    pth_max: "Puissance horaire délivrée jusqu'à {m} kW (95e centile)",
+    pth_cov_ok: "La PAC ({p} kW) couvre le besoin à la température de base, avec {m} kW de marge.",
+    pth_cov_bad: "Sous ≈ {t} °C, le besoin dépasse la puissance de la PAC ({p} kW) : l'appoint peut se déclencher.",
+    pth_base_note: "Température de base −10 °C par défaut : règle base_temp (température extérieure minimale de ta commune) et heat_pump_power (puissance de ta PAC, kW) pour comparer.",
+    pthc_title: "Puissance frigorifique selon la température extérieure", pthc_sub: "Puissance froide moyenne du jour et moyennes horaires en rafraîchissement (débit × ΔT)",
+    pthc_hour: "Moyenne horaire en froid", pthc_base: "Forte chaleur {t} °C", pthc_stats: "≈ {b} kW de froid à {tb} °C · {s} kW par °C en plus · rafraîchissement à partir de ≈ {z} °C",
+    pthc_max: "Puissance froide horaire jusqu'à {m} kW (95e centile)",
     cyc_title: "Démarrages et cycles", starts_day: "Démarrages par jour", cycle_min: "Durée moyenne d'un cycle (min)",
     cyc_stats: "{s} démarrages/jour · cycles de {m} min · {h} h de marche/jour", cyc_warn: "Cycles courts : moins de 20 min en moyenne",
     sol_title: "PAC et solaire", sol_sub: "Profil horaire moyen sur la période", pac: "PAC", pv: "Production PV", dhw_h: "Chauffe ECS",
@@ -1588,6 +1599,17 @@ const VC_I18N = {
     y_kwh_day: "kWh/day", sig_stats: "{s} kWh per °C colder · heating stops around {t} °C",
     cop_title: "COP vs outdoor temperature", cop_sub: "Daily COP: heat produced / electricity used",
     y_cop: "COP", cop_stats: "Average COP {c} over {d} days · {g} per °C", cop_calc: "heat computed from flow × ΔT",
+    pth_title: "Heat output vs outdoor temperature", pth_sub: "Daily average output (= the house's heat demand) and hourly means while heating, DHW excluded",
+    pth_day: "Daily average", pth_hour: "Hourly mean while heating", pth_trend: "Trend (dashed: extended)", y_kw: "kW",
+    pth_base: "Design temp. {t} °C", pth_nom: "Heat pump {p} kW",
+    pth_stats: "Demand ≈ {b} kW at {tb} °C (design temperature), {z} kW at 0 °C · {s} kW per °C colder · no heating above {x} °C",
+    pth_max: "Hourly output up to {m} kW (95th percentile)",
+    pth_cov_ok: "The heat pump ({p} kW) covers the demand at the design temperature, {m} kW to spare.",
+    pth_cov_bad: "Below ≈ {t} °C the demand exceeds the heat pump's {p} kW: the backup heater may run.",
+    pth_base_note: "Design temperature −10 °C by default: set base_temp (your area's minimum outdoor temperature) and heat_pump_power (your heat pump's output, kW) to compare.",
+    pthc_title: "Cooling output vs outdoor temperature", pthc_sub: "Daily average cooling output and hourly means while cooling (flow × ΔT)",
+    pthc_hour: "Hourly mean while cooling", pthc_base: "Heat wave {t} °C", pthc_stats: "≈ {b} kW of cooling at {tb} °C · {s} kW per °C hotter · cooling starts around {z} °C",
+    pthc_max: "Hourly cooling output up to {m} kW (95th percentile)",
     cyc_title: "Starts and cycles", starts_day: "Starts per day", cycle_min: "Average cycle length (min)",
     cyc_stats: "{s} starts/day · {m} min cycles · {h} h runtime/day", cyc_warn: "Short cycling: under 20 min on average",
     sol_title: "Heat pump and solar", sol_sub: "Average hourly profile over the period", pac: "Heat pump", pv: "PV production", dhw_h: "DHW heating",
@@ -2014,12 +2036,14 @@ const VcOptMixin = {
 
     // COP journalier depuis l'horaire
     const byDay = new Map();
+    const pthH = [];
+    const thMax = cfg.heat_pump_power != null ? Number(cfg.heat_pump_power) * 2.5 : 20; // kW, au-delà : pic de mesure
     let thCalc = false;
     for (const [t, p] of pw) {
       const d0 = new Date(t); d0.setHours(0, 0, 0, 0);
       const k = d0.getTime();
       if (k >= today0.getTime()) continue;
-      const e = byDay.get(k) || { el: 0, th: 0, n: 0 };
+      const e = byDay.get(k) || { el: 0, th: 0, n: 0, thHeat: 0 };
       e.el += p / 1000;
       let tv = th.get(t);
       if (tv != null) tv = thIsW ? tv / 1000 : tv;
@@ -2027,13 +2051,24 @@ const VcOptMixin = {
         const f = flow.get(t), s = sup.get(t), r = ret.get(t);
         if (f != null && s != null && r != null && f > 0) { tv = f * 1.163 * Math.abs(s - r); thCalc = true; }
       }
-      if (tv != null && tv > 0) e.th += tv;
+      if (tv != null && tv > thMax) tv = null; // valeur aberrante (pic de capteur) : ignorée
+      if (tv != null && tv > 0) {
+        e.th += tv;
+        // puissance thermique de chauffage (hors ECS) : sert au graphique puissance / température extérieure
+        const s = sup.get(t), o = out.get(t);
+        if (s == null || s < dhwThr) { e.thHeat += tv; if (p > 250 && o != null && o < 18) pthH.push({ t, x: o, y: tv }); }
+      }
       e.n++;
       byDay.set(k, e);
     }
     A.copCalc = thCalc;
     A.cop = [...byDay.entries()].filter(([k, e]) => e.el > 1 && e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: clamp(e.th / e.el, 0, 9) }));
     A.copReg = A.cop.length >= 5 ? vcLinReg(A.cop.map((p) => [p.x, p.y])) : null;
+    // puissance thermique selon la température extérieure : moyenne du jour (= besoin de la maison) et moyennes horaires en chauffe
+    A.pth = { hours: pthH, days: [...byDay.entries()].filter(([k, e]) => e.n >= 20 && e.thHeat > 0 && dOut.has(k) && dOut.get(k) < 16)
+      .map(([k, e]) => ({ t: k, x: dOut.get(k), y: e.thHeat / e.n })) };
+    A.pth.reg = A.pth.days.length >= 5 ? vcLinReg(A.pth.days.map((p) => [p.x, p.y])) : null;
+    A.pth.p95 = pthH.length >= 10 ? vcQuantile(pthH.map((h) => h.y), 0.95) : null;
 
     // ---- rafraîchissement : point de rosée horaire, heures de froid, EER, signature froid ----
     const dewH = new Map();
@@ -2064,6 +2099,10 @@ const VcOptMixin = {
       if (h.f != null && h.r != null && h.f > 0) e.th += h.f * 1.163 * Math.abs(h.r - h.sup);
       eerDay.set(d0.getTime(), e);
     }
+    const pcH = coolH.filter((h) => h.f != null && h.r != null && h.f > 0).map((h) => ({ t: h.t, x: h.out, y: h.f * 1.163 * Math.abs(h.r - h.sup) }));
+    A.pthc = { hours: pcH, days: [...eerDay.entries()].filter(([k, e]) => e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: e.th / 24 })) };
+    A.pthc.reg = A.pthc.days.length >= 5 ? vcLinReg(A.pthc.days.map((p) => [p.x, p.y])) : null;
+    A.pthc.p95 = pcH.length >= 10 ? vcQuantile(pcH.map((h) => h.y), 0.95) : null;
     A.eer = [...eerDay.entries()].filter(([k, e]) => e.el > 0.4 && e.th > 0 && dOut.has(k)).map(([k, e]) => ({ t: k, x: dOut.get(k), y: clamp(e.th / e.el, 0, 12) }));
     A.eerReg = A.eer.length >= 5 ? vcLinReg(A.eer.map((p) => [p.x, p.y])) : null;
     const dCool = Dm("energy_cooling_today", "change");
@@ -2289,6 +2328,7 @@ const VcOptMixin = {
         <div class="opanel wide">${this._optDlyPanel(A, "cool")}</div>
         <div class="opanel">${this._optCsigPanel(A)}</div>
         <div class="opanel">${this._optEerPanel(A)}</div>
+        <div class="opanel wide">${this._optPthPanel(A, "cool")}</div>
         <div class="opanel">${this._optCycPanel(A)}</div>
         <div class="opanel">${this._optSolPanel(A, "cool")}</div>
         <div class="opanel wide">${this._optMonPanel(A)}</div>
@@ -2298,6 +2338,7 @@ const VcOptMixin = {
         <div class="opanel wide">${this._optDlyPanel(A)}</div>
         <div class="opanel">${this._optSigPanel(A)}</div>
         <div class="opanel">${this._optCopPanel(A)}</div>
+        <div class="opanel wide">${this._optPthPanel(A)}</div>
         <div class="opanel">${this._optCycPanel(A)}</div>
         <div class="opanel">${this._optSolPanel(A)}</div>
         <div class="opanel wide">${this._optMonPanel(A)}</div>
@@ -2516,6 +2557,69 @@ const VcOptMixin = {
     const avg = vcMean(A.cop.map((p) => p.y));
     const stat = A.cop.length >= 3 ? `<div class="ostat">${t("cop_stats", { c: this._f(avg, 1), d: A.cop.length, g: A.copReg ? `${A.copReg.b >= 0 ? "+" : ""}${this._f(A.copReg.b, 2)}` : "—" })}${A.copCalc ? ` · ${t("cop_calc")}` : ""}</div>` : "";
     return `<div class="ot">${t("cop_title")}</div><div class="os">${t("cop_sub")}</div>${this._optScatter(A.cop, A.copReg, { color: VC_SERIES.heating, yLabel: t("y_cop"), y0: 0, aria: t("cop_title") })}${stat}`;
+  },
+
+  /* Puissance thermique (ou frigorifique) selon la température extérieure */
+  _optPthPanel(A, mode) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 1) => this._f(v, d), cool = mode === "cool";
+    const P = cool ? A.pthc : A.pth;
+    const title = t(cool ? "pthc_title" : "pth_title"), sub = t(cool ? "pthc_sub" : "pth_sub");
+    if (!P || (P.days.length < 3 && P.hours.length < 10)) return `<div class="ot">${title}</div><div class="os">${sub}</div><div class="onote">${t("nodata_short")}</div>`;
+    const col = cool ? VC_SERIES.cooling : VC_SERIES.heating;
+    const cfg = this._config;
+    const tb = cool ? Number(cfg.cooling_base_temp ?? 32) : Number(cfg.base_temp ?? -10);
+    const nom = cfg.heat_pump_power != null ? Number(cfg.heat_pump_power) : null;
+    const reg = P.reg && (cool ? P.reg.b > 0 : P.reg.b < 0) ? P.reg : null;
+    const lang = vcLang(this._hass, this._config);
+    const xs = [...P.days.map((p) => p.x), ...P.hours.map((p) => p.x)];
+    const xmin = Math.min(...xs, reg && !cool ? tb : Infinity) - 1, xmax = Math.max(...xs, reg && cool ? tb : -Infinity) + 1;
+    const xStop = reg ? -reg.a / reg.b : null; // température où le besoin s'annule
+    const ys = [...P.days.map((p) => p.y), ...P.hours.map((p) => p.y), reg ? reg.f(cool ? xmax : xmin) : 0, nom != null && !cool ? nom : 0];
+    const H = P.hours.length > 900 ? P.hours.filter((_, i) => i % Math.ceil(P.hours.length / 900) === 0) : P.hours;
+    const chart = vcPlot({
+      w: this._wWide || 900, h: 280, aria: title,
+      x: { min: xmin, max: xmax, label: t("x_out") },
+      y: { min: 0, max: Math.max(1, ...ys) * 1.08, label: t("y_kw"), fmt: (v) => this._f(v, v % 1 ? 1 : 0) },
+      layers: ({ sx, sy, m, ph, pw }) => {
+        let s = "";
+        // température de base (dimensionnement) et puissance nominale de la PAC
+        if (tb >= xmin && tb <= xmax) s += `<line x1="${sx(tb)}" x2="${sx(tb)}" y1="${m.t}" y2="${m.t + ph}" stroke="${VC_SERIES.neutral}" stroke-width="1.2" stroke-dasharray="3 4" opacity=".7"/><text class="tk" x="${sx(tb) + 5}" y="${m.t + 12}">${t(cool ? "pthc_base" : "pth_base", { t: f(tb, 0) })}</text>`;
+        if (nom != null && !cool) s += `<line x1="${m.l}" x2="${m.l + pw}" y1="${sy(nom)}" y2="${sy(nom)}" stroke="${VC_SERIES.pv}" stroke-width="1.6" stroke-dasharray="6 4"/><text class="tk" x="${m.l + pw - 4}" y="${sy(nom) - 6}" text-anchor="end">${t("pth_nom", { p: f(nom, 1) })}</text>`;
+        for (const h of H) s += `<circle cx="${sx(h.x).toFixed(1)}" cy="${sy(h.y).toFixed(1)}" r="2.6" fill="${col}" opacity=".22" pointer-events="none"/>`;
+        if (reg) {
+          const lo = cool ? Math.max(xmin, xStop) : xmin, hi = cool ? xmax : Math.min(xmax, xStop);
+          const dLo = Math.min(...P.days.map((p) => p.x)), dHi = Math.max(...P.days.map((p) => p.x));
+          // trait plein sur la plage mesurée, pointillé en extrapolation
+          s += `<path d="${vcPath([[sx(lo), sy(reg.f(lo))], [sx(hi), sy(reg.f(hi))]])}" stroke="${VC_SERIES.neutral}" stroke-width="2" stroke-dasharray="5 4" fill="none" opacity=".75"/>`;
+          const a = Math.max(lo, dLo), b = Math.min(hi, dHi);
+          if (b > a) s += `<path d="${vcPath([[sx(a), sy(reg.f(a))], [sx(b), sy(reg.f(b))]])}" stroke="${VC_SERIES.neutral}" stroke-width="2.4" fill="none"/>`;
+          const atB = reg.f(tb);
+          if (tb >= xmin && tb <= xmax && atB > 0) s += `<circle cx="${sx(tb)}" cy="${sy(atB)}" r="5.5" fill="none" stroke="${VC_SERIES.neutral}" stroke-width="2"/>`;
+        }
+        for (const p of P.days) {
+          const tip = `${new Date(p.t).toLocaleDateString(lang)}\n${t("x_out")}: ${f(p.x)}\n${t("pth_day")}: ${f(p.y, 2)} kW`;
+          s += `<circle class="dotv" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="5" fill="${col}"/>`;
+          s += `<circle class="hit" cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="10" data-tip="${vcEsc(tip)}"/>`;
+        }
+        return s;
+      },
+    });
+    const legend = `<div class="leg"><span><i class="dot" style="background:${col}"></i>${t("pth_day")}</span><span><i class="dot" style="background:${col};opacity:.3"></i>${t(cool ? "pthc_hour" : "pth_hour")}</span>${reg ? `<span><i class="ln" style="background:${VC_SERIES.neutral}"></i>${t("pth_trend")}</span>` : ""}${nom != null && !cool ? `<span><i class="dash" style="border-color:${VC_SERIES.pv}"></i>${t("pth_nom", { p: f(nom, 1) })}</span>` : ""}</div>`;
+    let stat = "";
+    if (reg) {
+      const atB = Math.max(0, reg.f(tb));
+      stat += `<div class="ostat">${cool
+        ? t("pthc_stats", { b: f(atB, 2), tb: f(tb, 0), s: f(reg.b, 2), z: f(clamp(xStop, 10, 35), 0) })
+        : t("pth_stats", { b: f(atB, 2), tb: f(tb, 0), z: f(Math.max(0, reg.f(0)), 2), s: f(-reg.b, 2), x: f(clamp(xStop, -20, 30), 0) })}</div>`;
+      if (nom != null && !cool) {
+        const tCross = (nom - reg.a) / reg.b;
+        stat += atB <= nom ? `<div class="ostat">${t("pth_cov_ok", { p: f(nom, 1), m: f(nom - atB, 1) })}</div>`
+          : `<div class="ostat warn">${t("pth_cov_bad", { p: f(nom, 1), t: f(tCross, 0) })}</div>`;
+      }
+    }
+    if (P.p95 != null) stat += `<div class="ostat">${t(cool ? "pthc_max" : "pth_max", { m: f(P.p95, 1) })}${!cool && A.copCalc ? ` · ${t("cop_calc")}` : ""}</div>`;
+    if (!cool && cfg.base_temp == null) stat += `<div class="cur">${t("pth_base_note")}</div>`;
+    return `<div class="ot">${title}</div><div class="os">${sub}</div>${legend}${chart}${stat}`;
   },
 
   _optCycPanel(A) {

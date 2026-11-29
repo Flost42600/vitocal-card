@@ -63,6 +63,7 @@ Un seul paramètre change à la fois (pente ±1 pas, décalage ±2 K maximum), a
 - **Consommation et température extérieure** : électricité chauffage + ECS par jour (barres empilées) avec la température extérieure moyenne du jour alignée en dessous.
 - **Signature énergétique** : kWh de chauffage par jour selon la température extérieure moyenne, droite de tendance, kWh par °C, température d'arrêt du chauffage.
 - **COP selon la température extérieure** : COP journalier (chaleur / électricité).
+- **Puissance thermique selon la température extérieure** : puissance moyenne du jour (le besoin de chaleur de la maison) et moyennes horaires quand la PAC chauffe, ECS exclue. La tendance est prolongée jusqu'à la température de base (`base_temp`, −10 °C par défaut) pour estimer la puissance nécessaire par grand froid ; avec `heat_pump_power`, la carte compare au besoin et indique sous quelle température l'appoint peut se déclencher. En froid : puissance frigorifique selon la température extérieure.
 - **Démarrages et cycles** : démarrages par jour, durée moyenne d'un cycle, alerte cycles courts (< 20 min).
 - **PAC et solaire** : profil horaire PAC vs production PV, part de la PAC pendant la production, créneau conseillé pour l'ECS.
 - **Bilan mensuel** : chauffage / ECS / froid en kWh, coût au prix actuel, kWh par DJU (base 17 °C).
@@ -134,6 +135,8 @@ show_stats: true
 show_optimization: true
 optimization_days: 30      # 14, 30 ou 90
 hdd_base: 17               # °C : base des DJU
+base_temp: -10             # °C : température extérieure de base de ta commune (graphique puissance)
+heat_pump_power: 6         # kW : puissance de ta PAC, optionnel (ligne de comparaison)
 curve_automation: input_boolean.loi_d_eau_ia   # optionnel : met la suggestion en pause
 optimization_season: auto  # heat, cool ou auto (selon le mode et la saison)
 dew_margin: 2              # K : marge de sécurité départ − point de rosée
