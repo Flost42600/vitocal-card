@@ -1,6 +1,6 @@
 /*!
  * Vitocal Card — carte Lovelace animée pour pompe à chaleur Viessmann Vitocal (intégration ViCare)
- * Version 1.7.1
+ * Version 1.8.0
  *
  * Installation :
  *   1. Copier ce fichier dans /config/www/vitocal-card.js
@@ -11,7 +11,7 @@
  * surchargées via la clé `entities:` (voir README).
  */
 
-const VC_VERSION = "1.7.1";
+const VC_VERSION = "1.8.0";
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Entités : valeurs par défaut (ton installation) + clés de traduction ViCare pour l'auto-détection */
@@ -83,6 +83,7 @@ const VC_DEFAULTS = {
   subcooling: "sensor.e3_vitocal_condenser_subcooling_temperature",
   pump_rotation: null,
   dhw_charging: null,
+  dhw_hysteresis_on: null, // hystérésis d'enclenchement ECS (ViCare, désactivée par défaut) ; sinon dhw_hysteresis dans la config
   dhw_active: null, // capteur optionnel (template) qui force la détection "production ECS"
 };
 
@@ -104,6 +105,7 @@ const VC_DISCOVERY = {
   dhw_temp: ["sensor", ["dhw_storage_temperature", "dhw_storage_top_temperature"]],
   dhw_target: ["number", ["dhw_temperature"]],
   dhw_mode: ["select", ["dhw_operating_mode"]],
+  dhw_hysteresis_on: ["number", ["dhw_hysteresis_switch_on"]],
   pressure: ["sensor", ["supply_pressure"]],
   power: ["sensor", ["inverter_power"]],
   spf_total: ["sensor", ["spf_total"]],
@@ -698,7 +700,7 @@ class VitocalCard extends HTMLElement {
   _build() {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `
-      <style>${VC_CSS}${VC_OPT_CSS}</style>
+      <style>${VC_CSS}${VC_OPT_CSS}${VC_DHW_CSS}</style>
       <ha-card>
         <div class="hdr" id="hdr">
           <div class="hname"><div><div class="name" id="h_name"></div><div class="subt" id="h_sub"></div></div>
@@ -730,6 +732,13 @@ class VitocalCard extends HTMLElement {
             <div class="tile" data-e="subcooling" id="x_sc_w"><div class="tl">${this._t("x_sc")}</div><div class="tv" id="x_sc">—</div><div class="ts" id="x_sc_s"></div></div>
             <div class="tile" data-e="compressor_inlet_pressure" id="x_te_w"><div class="tl">${this._t("x_te")}</div><div class="tv" id="x_te">—</div><div class="ts" id="x_te_s"></div></div>
             <div class="tile" data-e="compressor_outlet_pressure" id="x_tc_w"><div class="tl">${this._t("x_tc")}</div><div class="tv" id="x_tc">—</div><div class="ts" id="x_tc_s"></div></div>
+          </div>
+        </div>
+        <div class="dpanel" id="dpanel">
+          <div class="dph">${this._t("d_head")}</div>
+          <div class="drow" data-e="dhw_temp">
+            <div class="dbig"><b id="d_n">—</b><span id="d_nl"></span></div>
+            <div class="dmain"><div class="dicons" id="d_icons"></div><div class="dl" id="d_l1"></div><div class="dl dim" id="d_l2"></div><div class="dl tip" id="d_l3" data-goopt="1"></div></div>
           </div>
         </div>
         <div class="apanel" id="apanel">
@@ -783,6 +792,7 @@ class VitocalCard extends HTMLElement {
       this._hass.callService(id.split(".")[0], on ? "turn_off" : "turn_on", { entity_id: id });
     }));
     root.addEventListener("click", (ev) => {
+      if (ev.composedPath().some((n) => n.dataset && n.dataset.goopt)) { this._setTab("opt"); return; } // conseil ECS -> onglet Optimisation
       const el = ev.composedPath().find((n) => n.dataset && n.dataset.e);
       if (!el || el.closest && el.closest("#v_opt")) return;
       const id = this._eid(el.dataset.e);
@@ -1208,6 +1218,7 @@ class VitocalCard extends HTMLElement {
     if (xp) this._updateExpert(compOn, cooling || defrostActive);
     this._txt("k_cop_l", coolMode ? this._t("y_eer") : this._t("k_cop"));
     this._updateAuto(!!coolMode, sup);
+    this._updateDhw(S);
   }
 
   /* ---------- panneau « Automatismes » (package pac_vitocal.yaml) ---------- */
@@ -1445,6 +1456,28 @@ const VC_I18N = {
     au_a_on: "Décalage {d}, aucun bonus. Bonus si la prévision à {h} h baisse d'au moins {s} °C.",
     au_a_bonus: "Décalage {d} = ta base {b} + bonus {n} K, pour charger le plancher avant le froid.",
     au_help: "Réglages : Paramètres › Appareils et services › Entrées (« PAC · … »). Chaque action est détaillée dans le Journal.",
+    d_head: "Eau chaude sanitaire", d_shower: "douche disponible", d_showers: "douches disponibles",
+    d_l1: "≈ {l} L à {s} °C, dont {b} douche(s) avant la relance (à {g}{on} °C)", d_l1h: "≈ {l} L à {s} °C, ballon en chauffe",
+    d_l1n: "≈ {l} L à {s} °C · la relance (à {g}{on} °C) démarrera à la prochaine douche", d_empty: "Ballon sous {s} °C : plus assez chaud pour une douche",
+    d_eta: "Charge en cours : à {t} °C vers {h}", d_l2: "Charge complète en ≈ {d} en moyenne ({a} → {b} °C, {r} K/h, {n} charges)",
+    d_nohist: "Historique du ballon insuffisant pour estimer la durée de charge", d_more: "voir l'onglet Optimisation",
+    dx_title: "Eau chaude sanitaire", dx_sub: "Charges, puisages et habitudes détectés dans l'historique de la sonde du ballon",
+    dx_s1: "{c} charges par jour · charge moyenne {d} · ≈ {k} kWh de chaleur par charge",
+    dx_s2: "≈ {l} L à {s} °C puisés par jour, soit ≈ {n} douches", dx_s3: "Pertes du ballon à l'arrêt ≈ {r} K/h, soit ≈ {k} kWh de chaleur par jour",
+    dx_prof: "Quand l'eau chaude est utilisée (moyenne par heure)", dx_lday: "L à {s} °C / jour", dx_draw: "Puisage", dx_chs: "Début de charge",
+    dx_tank: "Température du ballon, 3 derniers jours", dx_tank_l: "Ballon", dx_chg: "Charge", dx_ts: "douche {s} °C", dx_ton: "relance {o} °C",
+    dx_adv: "Conseils", dx_adv_note: "Conseils calculés sur {d} jours d'historique avec des règles simples. Après un changement, observe quelques jours avant le suivant.",
+    dx_model: "Estimation : ballon {v} L, eau froide {tf} °C, douche {l} L à {s} °C, stratification {e} % (réglables : tank_volume, cold_water_temp, shower_liters, shower_temp, dhw_efficiency).",
+    dx_hguess: "Hystérésis inconnue : 5 K supposés (règle dhw_hysteresis).",
+    dx_cold_t: "Eau trop froide certains jours", dx_cold: "{n} puisage(s) en {d} jours ont fait descendre le ballon sous {s} °C. Programme une charge qui se termine avant le pic de {h} (début vers {st}) ou monte la consigne de quelques degrés.",
+    dx_pre_t: "Préchauffer avant les douches", dx_pre: "Tes douches ont surtout lieu vers {h} et {p} % des charges démarrent juste après. Une charge programmée de {a} à {b} (≈ {d} h) donne un ballon plein au bon moment.",
+    dx_day_t: "Chauffer l'eau en journée", dx_day: "{p} % des charges ont lieu la nuit, quand l'air est le plus froid. Programme l'ECS sur {w} : le COP est meilleur avec un air plus doux.",
+    dx_day_pv: "{p} % des charges ont lieu la nuit. Programme l'ECS pendant la production solaire ({w}) : meilleur COP et électricité autoconsommée.",
+    dx_low_t: "Consigne plus basse possible", dx_low: "Ta plus grosse journée a demandé ≈ {m} L d'eau mitigée, pour ≈ {c} L disponibles à la consigne. À {n} °C, il en resterait ≈ {cl} L : baisser la consigne de 5 K gagne environ {g} % de COP sur l'ECS.",
+    dx_hys_t: "Beaucoup de petites charges", dx_hys: "{c} charges par jour pour {r} K de montée en moyenne (hystérésis {h} K). Une hystérésis plus grande donne moins de charges, plus longues, meilleures pour le compresseur.",
+    dx_loss_t: "Pertes du ballon élevées", dx_loss: "Le ballon perd ≈ {r} K/h à l'arrêt (≈ {k} kWh par jour). Vérifie l'isolation des piquages et d'un éventuel bouclage, ou baisse la consigne.",
+    dx_leg_t: "Montée en température périodique", dx_leg: "Le ballon n'a pas dépassé {m} °C en {d} jours. Une montée hebdomadaire à 60 °C (fonction anti-légionelle de la PAC) est généralement recommandée.",
+    dx_ok_t: "Rien à signaler", dx_ok: "La production d'eau chaude suit bien ton usage.",
     dew_l: "Rosée", dew_title: "Point de rosée", dew_margin: "marge {m} K · {s}", margin_s: "marge {m} K", hr: "HR",
     dst_ok: "OK", dst_warn: "limite", dst_risk: "faible", dst_bad: "condensation", dst_none: "",
     dew_sub_m: "marge {m} K · départ {s} °C", dew_sub_r: "{n} · HR {h} %", living: "Pièce de vie", m_dew: "Rosée",
@@ -1550,6 +1583,28 @@ const VC_I18N = {
     au_a_on: "Shift {d}, no bonus. Bonus when the {h} h forecast drops by {s} °C or more.",
     au_a_bonus: "Shift {d} = your base {b} + {n} K bonus, to charge the floor before the cold.",
     au_help: "Settings: Settings › Devices & services › Helpers (“PAC · …”). Every action is detailed in the Logbook.",
+    d_head: "Domestic hot water", d_shower: "shower available", d_showers: "showers available",
+    d_l1: "≈ {l} L at {s} °C, {b} shower(s) before the next reheat (at {g}{on} °C)", d_l1h: "≈ {l} L at {s} °C, tank heating",
+    d_l1n: "≈ {l} L at {s} °C · reheat (at {g}{on} °C) will start with the next shower", d_empty: "Tank below {s} °C: not hot enough for a shower",
+    d_eta: "Heating: at {t} °C around {h}", d_l2: "Full charge takes ≈ {d} on average ({a} → {b} °C, {r} K/h, {n} charges)",
+    d_nohist: "Not enough tank history to estimate the charge time", d_more: "see the Optimization tab",
+    dx_title: "Domestic hot water", dx_sub: "Charges, draw-offs and habits detected in the tank sensor history",
+    dx_s1: "{c} charges per day · average charge {d} · ≈ {k} kWh of heat per charge",
+    dx_s2: "≈ {l} L at {s} °C drawn per day, about {n} showers", dx_s3: "Standby loss ≈ {r} K/h, about {k} kWh of heat per day",
+    dx_prof: "When hot water is used (average per hour)", dx_lday: "L at {s} °C / day", dx_draw: "Draw-off", dx_chs: "Charge start",
+    dx_tank: "Tank temperature, last 3 days", dx_tank_l: "Tank", dx_chg: "Charge", dx_ts: "shower {s} °C", dx_ton: "reheat {o} °C",
+    dx_adv: "Tips", dx_adv_note: "Tips computed from {d} days of history with simple rules. After a change, watch a few days before the next one.",
+    dx_model: "Estimate: {v} L tank, cold water {tf} °C, shower {l} L at {s} °C, stratification {e}% (settings: tank_volume, cold_water_temp, shower_liters, shower_temp, dhw_efficiency).",
+    dx_hguess: "Hysteresis unknown: 5 K assumed (set dhw_hysteresis).",
+    dx_cold_t: "Water too cold on some days", dx_cold: "{n} draw-off(s) in {d} days took the tank below {s} °C. Schedule a charge that ends before the {h} peak (start around {st}) or raise the setpoint a few degrees.",
+    dx_pre_t: "Preheat before showers", dx_pre: "Showers mostly happen around {h} and {p}% of charges start right after. A charge scheduled from {a} to {b} (≈ {d} h) gives a full tank at the right time.",
+    dx_day_t: "Heat water in the daytime", dx_day: "{p}% of charges run at night, when the air is coldest. Schedule DHW for {w}: COP is better with milder air.",
+    dx_day_pv: "{p}% of charges run at night. Schedule DHW during solar production ({w}): better COP and self-consumed electricity.",
+    dx_low_t: "A lower setpoint is possible", dx_low: "Your busiest day needed ≈ {m} L of mixed water, with ≈ {c} L available at the setpoint. At {n} °C about {cl} L would remain: 5 K lower gives roughly {g}% better DHW COP.",
+    dx_hys_t: "Many small charges", dx_hys: "{c} charges per day for {r} K rise on average (hysteresis {h} K). A larger hysteresis gives fewer, longer charges, easier on the compressor.",
+    dx_loss_t: "High tank losses", dx_loss: "The tank loses ≈ {r} K/h at rest (≈ {k} kWh per day). Check pipe connections and any recirculation loop insulation, or lower the setpoint.",
+    dx_leg_t: "Periodic high-temperature cycle", dx_leg: "The tank did not exceed {m} °C in {d} days. A weekly 60 °C cycle (the heat pump's anti-legionella function) is generally recommended.",
+    dx_ok_t: "Nothing to report", dx_ok: "Hot water production matches your usage well.",
     dew_l: "Dew point", dew_title: "Dew point", dew_margin: "margin {m} K · {s}", margin_s: "margin {m} K", hr: "RH",
     dst_ok: "OK", dst_warn: "tight", dst_risk: "low", dst_bad: "condensation", dst_none: "",
     dew_sub_m: "margin {m} K · flow {s} °C", dew_sub_r: "{n} · RH {h}%", living: "Living room", m_dew: "Dew",
@@ -1876,6 +1931,7 @@ const VcOptMixin = {
   async _optLoad(force) {
     if (this._optLoading) return;
     this._optLoading = true;
+    if (force && this._dhwOn && this._dhwOn()) this._dhwLoad(true);
     this._optMsg = null; this._optConfirm = false;
     this._optRender();
     try {
@@ -2355,6 +2411,7 @@ const VcOptMixin = {
         <div class="opanel wide">${this._optPthPanel(A, "cool")}</div>
         <div class="opanel">${this._optCycPanel(A)}</div>
         <div class="opanel">${this._optSolPanel(A, "cool")}</div>
+        ${this._dhwOn() ? `<div class="opanel wide">${this._optDhwPanel(A)}</div>` : ""}
         <div class="opanel wide">${this._optMonPanel(A)}</div>
       </div>` : `
       <div class="opanel wide">${this._optCurvePanel(A)}</div>
@@ -2365,6 +2422,7 @@ const VcOptMixin = {
         <div class="opanel wide">${this._optPthPanel(A)}</div>
         <div class="opanel">${this._optCycPanel(A)}</div>
         <div class="opanel">${this._optSolPanel(A)}</div>
+        ${this._dhwOn() ? `<div class="opanel wide">${this._optDhwPanel(A)}</div>` : ""}
         <div class="opanel wide">${this._optMonPanel(A)}</div>
       </div>`}`;
   },
@@ -2760,6 +2818,353 @@ function vcLang(hass, cfg) {
 }
 
 Object.assign(VitocalCard.prototype, VcOptMixin);
+
+/* ------------------------------------------------------------------------------------------ */
+/*  Eau chaude sanitaire : douches disponibles, durée de charge, habitudes et conseils         */
+/* ------------------------------------------------------------------------------------------ */
+/*
+ * Modèle (approché, réglable dans la configuration) :
+ *  - ballon de V litres (tank_volume, 190 L par défaut), eau froide à Tf (cold_water_temp, 12 °C)
+ *  - une douche = L litres d'eau mitigée à Ts (shower_liters 50 L à shower_temp 40 °C)
+ *  - eau mitigée disponible ≈ rendement × V × (T − Tf) / (Ts − Tf)  (stratification : dhw_efficiency 0,8)
+ *  - jusqu'à la relance (T descend à consigne − hystérésis) : V × (T − Trelance) / (Ts − Tf)
+ * Les mêmes relations servent à estimer les litres puisés à partir d'une baisse de température.
+ */
+const VC_DHW_STEP = 5 * 60000;
+
+function vcDhwParams(cfg) {
+  const n = (v, d) => (v != null && isFinite(Number(v)) ? Number(v) : d);
+  return {
+    V: n(cfg.tank_volume, 190), Tf: n(cfg.cold_water_temp, 12), Ts: n(cfg.shower_temp, 40),
+    L: n(cfg.shower_liters, 50), eff: clamp(n(cfg.dhw_efficiency, 0.8), 0.3, 1),
+  };
+}
+
+/* Analyse de l'historique brut de la sonde du ballon : charges, puisages, pertes */
+function vcDhwAnalyze(raw, P) {
+  const pts = raw.filter((p) => isFinite(p[0]) && isFinite(p[1]) && p[1] > 0 && p[1] < 95).sort((a, b) => a[0] - b[0]);
+  if (pts.length < 12) return null;
+  const S = VC_DHW_STEP, t0 = Math.ceil(pts[0][0] / S) * S, t1 = pts[pts.length - 1][0];
+  if (t1 - t0 < 12 * 3600000) return null;
+  // grille de 5 min (dernière valeur connue ; trou de plus de 6 h = pas de donnée)
+  const g = [];
+  for (let t = t0, j = 0; t <= t1; t += S) {
+    while (j + 1 < pts.length && pts[j + 1][0] <= t) j++;
+    g.push({ t, T: t - pts[j][0] > 6 * 3600000 ? null : pts[j][1] });
+  }
+  const T = (i) => (g[i] ? g[i].T : null);
+  const busy = new Uint8Array(g.length); // 1 = charge, 2 = puisage
+  // --- charges : montée continue d'au moins 3 K à 2 K/h minimum (paliers de 30 min tolérés) ---
+  const charges = [];
+  for (let i = 0; i < g.length - 1; i++) {
+    if (T(i) == null || T(i + 1) == null || T(i + 1) <= T(i)) continue;
+    let k = i, best = i, flat = 0;
+    while (k + 1 < g.length && T(k + 1) != null && T(k + 1) >= T(k) - 0.15 && flat <= 6) {
+      k++;
+      if (T(k) > T(best)) { best = k; flat = 0; } else flat++;
+    }
+    const rise = T(best) - T(i), h = (g[best].t - g[i].t) / 3600000;
+    if (rise >= 3 && h >= 1 / 6 && rise / h >= 2) {
+      charges.push({ t0: g[i].t, t1: g[best].t, T0: T(i), T1: T(best), h, rate: rise / h });
+      for (let m = i; m <= best; m++) busy[m] = 1;
+      i = best;
+    }
+  }
+  // --- puisages : baisse d'au moins 1,5 K en 30 min, hors charge ; les baisses rapprochées sont regroupées ---
+  const draws = [];
+  for (let i = 0; i < g.length - 6; i++) {
+    if (busy[i] || T(i) == null) continue;
+    let lo = i;
+    // le point bas peut être le début d'une charge (la relance suit souvent la douche) : on l'inclut puis on s'arrête
+    for (let m = i + 1; m <= i + 6 && m < g.length; m++) { if (T(m) == null) break; if (T(m) < T(lo)) lo = m; if (busy[m]) break; }
+    if (T(i) - T(lo) < 1.5) continue;
+    // prolonge tant que la baisse continue vite (≥ 0,5 K par 30 min)
+    let end = lo;
+    for (;;) {
+      let nl = end;
+      if (busy[end]) break;
+      for (let m = end + 1; m <= end + 6 && m < g.length; m++) { if (T(m) == null) break; if (T(m) < T(nl)) nl = m; if (busy[m]) break; }
+      if (nl === end || T(end) - T(nl) < 0.5) break;
+      end = nl;
+    }
+    const dT = T(i) - T(end);
+    draws.push({ t: g[i].t, T0: T(i), dT, L: (P.V * dT) / Math.max(5, P.Ts - P.Tf) });
+    for (let m = i; m <= end; m++) if (!busy[m]) busy[m] = 2;
+    i = end;
+  }
+  // --- pertes à l'arrêt : pente des périodes calmes d'au moins 3 h ---
+  const rates = [];
+  let a = null;
+  for (let i = 0; i <= g.length; i++) {
+    const calm = i < g.length && !busy[i] && T(i) != null && !(i > 0 && busy[i - 1]);
+    if (calm && a == null) a = i;
+    if ((!calm || i === g.length) && a != null) {
+      const b = i - 1;
+      if (b - a >= 36) { const r = (T(a) - T(b)) / ((g[b].t - g[a].t) / 3600000); if (r >= 0 && r < 2) rates.push(r); }
+      a = null;
+    }
+  }
+  const vals = g.map((x) => x.T).filter((v) => v != null);
+  return {
+    g, charges, draws, from: g[0].t, to: g[g.length - 1].t, days: (g[g.length - 1].t - g[0].t) / 86400000,
+    loss: rates.length ? vcQuantile(rates, 0.5) : null, minT: Math.min(...vals), maxT: Math.max(...vals),
+  };
+}
+
+/* Conseils (règles explicites, chacune avec sa raison) */
+function vcDhwAdvise(R, X, t, f) {
+  const out = [];
+  if (!R || R.days < 2) return out;
+  const P = X.P, days = R.days;
+  const lpd = R.draws.reduce((s, d) => s + d.L, 0) / days;
+  // profil horaire des puisages (litres à Ts par jour et par heure) et des débuts de charge
+  const prof = Array(24).fill(0), chH = Array(24).fill(0);
+  R.draws.forEach((d) => { prof[new Date(d.t).getHours()] += d.L / days; });
+  R.charges.forEach((c) => { chH[new Date(c.t0).getHours()]++; });
+  const peaks = prof.map((v, h) => [h, v]).filter(([, v]) => v >= Math.max(8, 0.15 * lpd)).sort((a, b) => b[1] - a[1]);
+  // regroupe les heures voisines en créneaux
+  const slots = [];
+  peaks.forEach(([h, v]) => { const s = slots.find((x) => Math.abs(x.h - h) <= 1 || Math.abs(x.h - h) >= 23); if (s) s.v += v; else slots.push({ h, v }); });
+  slots.sort((a, b) => b.v - a.v);
+  const capFull = X.target != null ? (P.eff * P.V * (X.target - P.Tf)) / (P.Ts - P.Tf) : null;
+  const durFull = X.rate && X.hyst ? X.hyst / X.rate : null;
+  const fmtH = (h) => `${String(((h % 24) + 24) % 24).padStart(2, "0")} h`;
+  const fmtHM = (x) => { const m = Math.round((((x % 24) + 24) % 24) * 60 / 15) * 15; return `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+
+  // 1. confort : le ballon descend sous la température de douche
+  const coldRisk = R.draws.filter((d) => d.T0 - d.dT < P.Ts + 1).length;
+  if (coldRisk > 0) {
+    const main = slots[0];
+    out.push({ lvl: "warn", title: t("dx_cold_t"), text: t("dx_cold", { n: coldRisk, d: f(days, 0), s: f(P.Ts, 0), h: main ? fmtH(main.h) : "—",
+      st: main && durFull ? fmtHM(main.h - durFull - 0.5) : "—" }) });
+  }
+  // 2. préchauffage avant le pic d'usage (charge réactive après les douches)
+  if (slots.length && R.charges.length >= 3) {
+    const main = slots[0];
+    const after = R.charges.filter((c) => { const dh = (new Date(c.t0).getHours() - main.h + 24) % 24; return dh >= 0 && dh <= 3; }).length;
+    const share = after / R.charges.length;
+    if (share >= 0.4 && durFull) {
+      out.push({ lvl: "tip", title: t("dx_pre_t"), text: t("dx_pre", { h: fmtH(main.h), p: f(share * 100, 0), a: fmtHM(main.h - durFull - 0.5), b: fmtHM(main.h - 0.5), d: f(durFull, 1) }) });
+    }
+  }
+  // 3. charger aux heures douces ou solaires plutôt que la nuit
+  const night = R.charges.filter((c) => { const h = new Date(c.t0).getHours(); return h >= 0 && h < 6; }).length;
+  if (R.charges.length >= 3 && night / R.charges.length >= 0.4) {
+    const pv = X.pvPeak ? `${fmtH(X.pvPeak[0])}–${fmtH(X.pvPeak[1])}` : "13 h–16 h";
+    out.push({ lvl: "tip", title: t("dx_day_t"), text: t(X.pvPeak ? "dx_day_pv" : "dx_day", { p: f((night / R.charges.length) * 100, 0), w: pv }) });
+  }
+  // 4. consigne trop haute pour l'usage réel
+  if (capFull && X.target >= 48 && coldRisk === 0) {
+    const maxDay = Math.max(...Object.values(R.draws.reduce((m, d) => { const k = new Date(d.t).toDateString(); m[k] = (m[k] || 0) + d.L; return m; }, {})), 0);
+    const lower = X.target - 5, capLow = (P.eff * P.V * (lower - P.Tf)) / (P.Ts - P.Tf);
+    if (maxDay > 0 && maxDay <= 0.6 * capLow) out.push({ lvl: "tip", title: t("dx_low_t"), text: t("dx_low", { m: f(maxDay, 0), c: f(capFull, 0), n: f(lower, 0), cl: f(capLow, 0), g: f(5 * 2, 0) }) });
+  }
+  // 5. trop de petites charges : hystérésis
+  const cpd = R.charges.length / days, avgRise = vcMean(R.charges.map((c) => c.T1 - c.T0));
+  if (cpd >= 2.5 && avgRise != null && avgRise < 7) out.push({ lvl: "tip", title: t("dx_hys_t"), text: t("dx_hys", { c: f(cpd, 1), r: f(avgRise, 1), h: X.hyst != null ? f(X.hyst, 0) : "—" }) });
+  // 6. pertes du ballon
+  if (R.loss != null && R.loss > 0.45) {
+    const kwh = (R.loss * 24 * P.V * 1.163) / 1000;
+    out.push({ lvl: "warn", title: t("dx_loss_t"), text: t("dx_loss", { r: f(R.loss, 2), k: f(kwh, 1) }) });
+  }
+  // 7. montée en température périodique (hygiène)
+  if (days >= 7 && R.maxT < 55) out.push({ lvl: "info", title: t("dx_leg_t"), text: t("dx_leg", { m: f(R.maxT, 0), d: f(days, 0) }) });
+  if (!out.length) out.push({ lvl: "ok", title: t("dx_ok_t"), text: t("dx_ok") });
+  return out;
+}
+
+const VC_DHW_CSS = `
+.dpanel{display:none;padding:0 14px 14px}.dpanel.show{display:block}
+.dph{font-size:11.5px;color:#ff9f80;text-transform:uppercase;letter-spacing:.8px;margin:2px 2px 8px;display:flex;align-items:center;gap:8px}
+.dph::after{content:"";flex:1;height:1px;background:rgba(255,159,128,.18)}
+.drow{display:flex;gap:16px;align-items:center;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);cursor:pointer}
+.dbig{flex:none;text-align:center;min-width:92px}
+.dbig b{display:block;font-size:34px;font-weight:650;line-height:1;font-variant-numeric:tabular-nums;color:#ffd2c2}
+.dbig span{font-size:12px;color:#9aa3ad}
+.dmain{flex:1;min-width:0}
+.dicons{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+.dicons svg{width:20px;height:20px;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dicons .on,.dicons .bf{stroke:#ff9f80}.dicons .on .w,.dicons .bf .w{fill:#ff9f80}.dicons .bf{opacity:.55}.dicons .off{stroke:#4a525d}
+.dl{font-size:12.5px;color:#c9d1da;line-height:1.4}.dl+.dl{margin-top:3px}.dl.dim{color:#9aa3ad;font-size:12px}
+.dl.tip{color:#ffcf70}
+.narrow .drow{gap:10px;padding:10px}.narrow .dbig{min-width:70px}.narrow .dbig b{font-size:28px}
+.dadv{display:grid;gap:8px;margin-top:10px}
+.dadv .it{border-radius:10px;padding:9px 12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-left:3px solid var(--lc,#9aa3ad)}
+.dadv .it b{display:block;font-size:13px;margin-bottom:2px}.dadv .it span{font-size:12.5px;color:#c9d1da;line-height:1.45}
+.dadv .warn{--lc:#ffb36b}.dadv .tip{--lc:#c9b3ff}.dadv .info{--lc:#7fb4d6}.dadv .ok{--lc:#6fdc8c}
+`;
+
+const VC_DHW_SHOWER = `<path d="M4 9a6 6 0 0 1 12 0"/><path d="M10 3v3"/><path d="M3 9h14"/><path class="w" d="M6.5 13v.01M10 13v.01M13.5 13v.01M8 17v.01M12 17v.01M10 21v.01" stroke-width="2.6"/>`;
+
+const VcDhwMixin = {
+  _dhwOn() { return this._config.dhw_showers !== false && !!this._eid("dhw_temp"); },
+  _dhwAdvOn() { return this._config.dhw_advisor !== false; },
+
+  /* état instantané : douches disponibles, avant relance, temps de charge */
+  _dhwNow() {
+    const P = vcDhwParams(this._config);
+    const T = this._n("dhw_temp");
+    const wh = this._st("water_heater");
+    let target = this._n("dhw_target");
+    if (target == null && wh) target = parseFloat(wh.attributes.temperature);
+    if (target != null && isNaN(target)) target = null;
+    let hyst = this._n("dhw_hysteresis_on"), hystCfg = false;
+    if (hyst == null && this._config.dhw_hysteresis != null) { hyst = Number(this._config.dhw_hysteresis); hystCfg = true; }
+    const hystGuess = hyst == null;
+    if (hyst == null) hyst = 5;
+    const Ton = target != null ? target - hyst : null;
+    const mix = (dT) => Math.max(0, (P.V * dT) / (P.Ts - P.Tf));
+    const avail = T != null && T > P.Ts ? P.eff * mix(T - P.Tf) : 0;
+    const before = T != null && Ton != null && T > Ton ? Math.min(avail, mix(T - Math.max(Ton, P.Ts))) : 0;
+    const full = target != null ? P.eff * mix(target - P.Tf) : null;
+    const R = this._dhwData && this._dhwData.R;
+    const full_ch = R ? R.charges.filter((c) => target == null || c.T1 >= target - 2.5) : [];
+    const rate = full_ch.length ? vcQuantile(full_ch.map((c) => c.rate), 0.5) : R && R.charges.length ? vcQuantile(R.charges.map((c) => c.rate), 0.5) : null;
+    return { P, T, target, hyst, hystGuess, hystCfg, Ton, avail, before, full, showers: avail / P.L, showersBefore: before / P.L, showersFull: full != null ? full / P.L : null,
+      rate, chargeH: rate && hyst ? hyst / rate : null, avgDur: full_ch.length ? vcMean(full_ch.map((c) => c.h)) : null, nFull: full_ch.length, R };
+  },
+
+  /* historique brut de la sonde du ballon (14 j, rafraîchi toutes les 30 min) */
+  async _dhwLoad(force) {
+    if (this._dhwLoading || !this._hass || !this._hass.callWS) return;
+    if (!force && this._dhwData && Date.now() - this._dhwData.at < 30 * 60000) return;
+    const id = this._eid("dhw_temp");
+    if (!id) return;
+    this._dhwLoading = true;
+    try {
+      const now = Date.now(), days = Number(this._config.dhw_history_days) || 14;
+      const res = await this._hass.callWS({ type: "history/history_during_period", start_time: new Date(now - days * 86400000).toISOString(), end_time: new Date(now).toISOString(),
+        entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false });
+      const rows = (res && res[id]) || [];
+      const pts = rows.map((r) => [vcTs(r.lu ?? r.last_updated ?? r.lc ?? r.last_changed), parseFloat(r.s ?? r.state)]);
+      this._dhwData = { at: Date.now(), R: vcDhwAnalyze(pts, vcDhwParams(this._config)) };
+    } catch (e) {
+      this._dhwData = { at: Date.now(), R: null, error: String((e && e.message) || e) };
+    }
+    this._dhwLoading = false;
+    this._update();
+    if (this._tab === "opt" && this._optData && !this._optLoading) this._optRender();
+  },
+
+  /* panneau du schéma */
+  _updateDhw(S) {
+    const on = this._dhwOn();
+    this._cls("dpanel", "show", on);
+    if (!on) return;
+    this._dhwLoad(false);
+    const t = (k, v) => this._t(k, v), f = (v, d = 0) => this._f(v, d);
+    const X = this._dhwNow();
+    const n = Math.floor(X.showers + 0.05), nb = Math.min(n, Math.floor(X.showersBefore + 0.05));
+    this._txt("d_n", X.T != null ? String(n) : "—");
+    this._txt("d_nl", t(n === 1 ? "d_shower" : "d_showers"));
+    // pictos : douches pleines (avant relance en jaune), puis celles qui manquent pour un ballon à consigne
+    const tot = Math.max(n, Math.min(10, Math.round(X.showersFull || n)));
+    let ic = "";
+    for (let i = 0; i < tot; i++) ic += `<svg viewBox="0 0 20 24" class="${i < nb ? "on" : i < n ? "bf" : "off"}">${VC_DHW_SHOWER}</svg>`;
+    this._html("d_icons", ic);
+    const heating = S.dhw && S.compOn;
+    const l1 = X.T == null ? null : X.T <= X.P.Ts ? t("d_empty", { s: f(X.P.Ts) })
+      : heating ? t("d_l1h", { l: f(X.avail), s: f(X.P.Ts) })
+      : nb < 1 ? t("d_l1n", { l: f(X.avail), s: f(X.P.Ts), on: X.Ton != null ? f(X.Ton) : "—", g: X.hystGuess ? "≈ " : "" })
+      : t("d_l1", { l: f(X.avail), s: f(X.P.Ts), b: f(nb), on: X.Ton != null ? f(X.Ton) : "—", g: X.hystGuess ? "≈ " : "" });
+    this._txt("d_l1", l1);
+    let l2;
+    if (S.dhw && S.compOn && X.rate && X.target != null && X.T != null && X.T < X.target) {
+      const eta = new Date(Date.now() + ((X.target - X.T) / X.rate) * 3600000);
+      l2 = t("d_eta", { h: eta.toLocaleTimeString(this._lang() === "en" ? "en-GB" : "fr-FR", { hour: "2-digit", minute: "2-digit" }), t: f(X.target) });
+    } else if (X.chargeH) {
+      l2 = t("d_l2", { d: vcDur(X.chargeH, this._lang()), a: f(X.Ton), b: f(X.target), r: f(X.rate, 1), n: X.nFull });
+    } else l2 = this._dhwLoading ? t("loading") : t("d_nohist");
+    this._txt("d_l2", l2);
+    // premier conseil
+    let l3 = null;
+    if (this._dhwAdvOn() && X.R) {
+      const adv = vcDhwAdvise(X.R, { P: X.P, target: X.target, hyst: X.hystGuess ? null : X.hyst, rate: X.rate, pvPeak: this._optData && this._optData.analysis && this._optData.analysis.pvPeak }, t, (v, d = 0) => this._f(v, d));
+      const top = adv.find((a) => a.lvl !== "ok" && a.lvl !== "info");
+      if (top) l3 = `${top.title} · ${t("d_more")}`;
+    }
+    this._txt("d_l3", l3);
+  },
+
+  /* panneau de l'onglet Optimisation */
+  _optDhwPanel(A) {
+    const t = (k, v) => this._t(k, v), f = (v, d = 1) => this._f(v, d);
+    const title = `<div class="ot">${t("dx_title")}</div><div class="os">${t("dx_sub")}</div>`;
+    if (!this._dhwOn()) return "";
+    if (!this._dhwData) { this._dhwLoad(false); return `${title}<div class="onote">${t("loading")}</div>`; }
+    const X = this._dhwNow(), R = X.R, P = X.P;
+    if (!R) return `${title}<div class="onote">${t("d_nohist")}</div>`;
+    const days = R.days, lang = vcLang(this._hass, this._config);
+    const lpd = R.draws.reduce((s, d) => s + d.L, 0) / days;
+    const kwhCh = vcMean(R.charges.map((c) => (P.V * (c.T1 - c.T0) * 1.163) / 1000));
+    const stats = [
+      t("dx_s1", { c: f(R.charges.length / days, 1), d: X.avgDur != null ? vcDur(X.avgDur, lang) : "—", k: kwhCh != null ? f(kwhCh, 1) : "—" }),
+      t("dx_s2", { l: f(lpd, 0), s: f(P.Ts, 0), n: f(lpd / P.L, 1) }),
+      R.loss != null ? t("dx_s3", { r: f(R.loss, 2), k: f((R.loss * 24 * P.V * 1.163) / 1000, 1) }) : null,
+    ].filter(Boolean).map((s) => `<div class="ostat">${s}</div>`).join("");
+    // profil horaire : litres à Ts puisés par jour selon l'heure + débuts de charge
+    const prof = Array(24).fill(0), chH = Array(24).fill(0);
+    R.draws.forEach((d) => { prof[new Date(d.t).getHours()] += d.L / days; });
+    R.charges.forEach((c) => { chH[new Date(c.t0).getHours()] += 1 / days; });
+    const chMax = Math.max(...chH, 0.01);
+    const cats = prof.map((_, h) => `${h}`);
+    const prChart = vcPlot({
+      w: this._wHalf || 520, h: 220, aria: t("dx_prof"),
+      x: { cats, maxLabels: 12, labelW: 30 },
+      y: { min: 0, max: Math.max(5, ...prof) * 1.15, label: t("dx_lday", { s: f(P.Ts, 0) }), n: 4 },
+      layers: ({ sx, sy, bw, y0, m, ph }) => prof.map((v, h) => {
+        const w = Math.max(3, bw - 3), x = sx(h) - w / 2;
+        const tip = `${h} h – ${h + 1} h\n${t("dx_draw")}: ${f(v, 0)} L/${t("day")}\n${t("dx_chs")}: ${f(chH[h], 2)}/${t("day")}`;
+        let s = `<rect class="col" x="${sx(h) - bw / 2}" y="${m.t}" width="${bw}" height="${ph}" fill="transparent" data-tip="${vcEsc(tip)}"/>`;
+        s += vcBar(x, sy(v), w, y0 - sy(v), VC_SERIES.dhw, tip);
+        if (chH[h] > 0) s += `<rect x="${sx(h) - 5}" y="${m.t + ph - 7}" width="10" height="7" rx="2" fill="${VC_SERIES.heating}" opacity="${0.35 + 0.65 * (chH[h] / chMax)}" pointer-events="none"/>`;
+        return s;
+      }).join(""),
+    });
+    const prLeg = `<div class="leg"><span><i style="background:${VC_SERIES.dhw}"></i>${t("dx_draw")}</span><span><i style="background:${VC_SERIES.heating}"></i>${t("dx_chs")}</span></div>`;
+    // courbe du ballon sur 3 jours avec charges et puisages
+    const t3 = R.to - 3 * 86400000, G = R.g.filter((p) => p.t >= t3 && p.T != null);
+    const Gs = G.length > 500 ? G.filter((_, i) => i % Math.ceil(G.length / 500) === 0) : G;
+    const tv = Gs.map((p) => p.T);
+    const tkChart = Gs.length < 10 ? "" : vcPlot({
+      w: this._wHalf || 520, h: 220, aria: t("dx_tank"),
+      x: { min: 0, max: (R.to - Gs[0].t) / 3600000, label: "", n: 6, exact: true, fmt: (v) => { const d = new Date(Gs[0].t + v * 3600000); return `${d.getHours()}h`; } },
+      y: { min: Math.min(P.Ts - 2, ...tv) - 1, max: Math.max(X.target || 0, ...tv) + 1, label: "°C", n: 4 },
+      layers: ({ sx, sy, m, pw }) => {
+        const X0 = Gs[0].t, xs = (t) => sx((t - X0) / 3600000);
+        let s = "";
+        R.charges.filter((c) => c.t1 >= X0).forEach((c) => { s += `<rect x="${xs(Math.max(c.t0, X0))}" y="${m.t}" width="${Math.max(2, xs(c.t1) - xs(Math.max(c.t0, X0)))}" height="${sy(Math.min(...tv) - 1) - m.t}" fill="${VC_SERIES.heating}" opacity=".12"/>`; });
+        [[P.Ts, t("dx_ts", { s: f(P.Ts, 0) })], ...(X.Ton != null ? [[X.Ton, t("dx_ton", { o: f(X.Ton, 0) })]] : [])].forEach(([v, lb]) => {
+          s += `<line x1="${m.l}" x2="${m.l + pw}" y1="${sy(v)}" y2="${sy(v)}" stroke="${VC_SERIES.neutral}" stroke-width="1.2" stroke-dasharray="4 4" opacity=".7"/><text class="tk" x="${m.l + pw - 4}" y="${sy(v) - 5}" text-anchor="end">${lb}</text>`;
+        });
+        s += `<path d="${vcPath(Gs.map((p) => [xs(p.t), sy(p.T)]))}" fill="none" stroke="${VC_SERIES.heating}" stroke-width="2"/>`;
+        R.draws.filter((d) => d.t >= X0).forEach((d) => {
+          const tip = `${new Date(d.t).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit" })}\n${t("dx_draw")}: ≈ ${f(d.L, 0)} L à ${f(P.Ts, 0)} °C (−${f(d.dT, 1)} K)`;
+          s += `<circle class="dotv" cx="${xs(d.t)}" cy="${sy(d.T0)}" r="4.5" fill="${VC_SERIES.dhw}"/><circle class="hit" cx="${xs(d.t)}" cy="${sy(d.T0)}" r="10" data-tip="${vcEsc(tip)}"/>`;
+        });
+        return s;
+      },
+    });
+    const tkLeg = `<div class="leg"><span><i class="ln" style="background:${VC_SERIES.heating}"></i>${t("dx_tank_l")}</span><span><i style="background:${VC_SERIES.heating};opacity:.3"></i>${t("dx_chg")}</span><span><i class="dot" style="background:${VC_SERIES.dhw}"></i>${t("dx_draw")}</span></div>`;
+    let adv = "";
+    if (this._dhwAdvOn()) {
+      const items = vcDhwAdvise(R, { P, target: X.target, hyst: X.hystGuess ? null : X.hyst, rate: X.rate, pvPeak: A && A.pvPeak }, t, (v, d = 0) => this._f(v, d));
+      adv = `<div class="sugh" style="margin-top:14px">${t("dx_adv")}</div><div class="dadv">${items.map((a) => `<div class="it ${a.lvl}"><b>${vcEsc(a.title)}</b><span>${vcEsc(a.text)}</span></div>`).join("")}</div>
+        <div class="cur">${t("dx_adv_note", { d: f(days, 0) })}</div>`;
+    }
+    const note = `<div class="cur">${t("dx_model", { v: f(P.V, 0), tf: f(P.Tf, 0), l: f(P.L, 0), s: f(P.Ts, 0), e: f(P.eff * 100, 0) })}${X.hystGuess ? ` ${t("dx_hguess")}` : ""}</div>`;
+    return `${title}${stats}
+      <div class="ogrid" style="margin-top:8px"><div><div class="os" style="margin:0 0 4px">${t("dx_prof")}</div>${prLeg}${prChart}</div><div><div class="os" style="margin:0 0 4px">${t("dx_tank")}</div>${tkLeg}${tkChart}</div></div>
+      ${adv}${note}`;
+  },
+};
+
+function vcDur(h, lang) {
+  const m = Math.round(h * 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+}
+
+Object.assign(VitocalCard.prototype, VcDhwMixin);
 
 /* ------------------------------------------------------------------------------------------ */
 /*  Mini carte                                                                                 */

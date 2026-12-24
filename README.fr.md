@@ -15,6 +15,7 @@ Carte Lovelace animée pour pompe à chaleur **Viessmann Vitocal**, basée sur l
 - **Schéma animé** : maison avec température ambiante et consigne (couleur selon le confort), températures départ/retour sur le circuit actif (plancher ou ballon ECS), unité extérieure, circuit frigorifique, pompe, vanne 3 voies, ballon ECS, plancher chauffant/rafraîchissant.
 - **Animations par mode** : chauffage plancher, production ECS, rafraîchissement (cycle inversé), dégivrage actif/passif, préparation/circulation, veille.
 - **Onglet Optimisation** : suggestion de loi d'eau avec bouton *Appliquer*, consommation journalière et température extérieure moyenne, signature énergétique, COP selon la température extérieure, démarrages et cycles, PAC et solaire, bilan mensuel en kWh et €.
+- **Eau chaude sanitaire** : nombre de douches disponibles et avant la prochaine relance, durée moyenne d'une charge complète et heure de fin de la charge en cours, habitudes de puisage détectées et conseils de préchauffage. Activable ou désactivable.
 - **Rafraîchissement** : point de rosée de la maison (moyenne des sondes) affiché sur le schéma avec la marge par rapport au départ plancher, EER, et une déclinaison froid de l'onglet Optimisation (départ froid vs point de rosée, signature froid, EER selon la température extérieure).
 - **Automatismes expliqués** (package Home Assistant fourni) : protection condensation avec arrêt d'1 h et reprise automatique, loi d'eau anticipée sur la prévision météo (désactivée par défaut). La carte affiche l'état et la raison de chaque action.
 - **Mode expert (R290)** : étiquettes positionnées sur le cycle (aspiration, refoulement, liquide, après détente), saturation calculée depuis les pressions, surchauffe et sous-refroidissement.
@@ -117,6 +118,42 @@ Le dossier [`ha/`](ha/) contient un package documenté à copier dans ta configu
 | **Loi d'eau anticipée** | **désactivée par défaut**. Si la prévision à 2 h annonce une baisse d'au moins 2 °C, ajoute 1 à 2 K au décalage de la courbe pour charger le plancher avant le froid, puis le retire |
 
 Chaque action écrit sa raison en clair (`input_text.pac_*_etat`, Journal) et la carte l'affiche dans le panneau **Automatismes**, avec un bouton Activer/Désactiver. Tous les seuils se règlent dans **Paramètres → Entrées** (« PAC · … »). Désactive tes anciennes automatisations de condensation et de loi d'eau pour éviter les conflits.
+
+## Eau chaude sanitaire
+
+Sous les tuiles, le panneau **Eau chaude sanitaire** affiche :
+
+- **les douches disponibles** maintenant (pictogrammes), les litres d'eau mitigée à 40 °C et le nombre de douches avant la prochaine relance (consigne − hystérésis d'enclenchement) ;
+- **la durée moyenne d'une charge complète** (de la relance à la consigne), mesurée sur l'historique de la sonde du ballon, et pendant une charge **l'heure où le ballon sera à température** ;
+- le conseil le plus important, avec un lien vers l'onglet Optimisation.
+
+L'onglet **Optimisation** ajoute un panneau ECS : charges par jour et durée moyenne, litres puisés et douches par jour, pertes du ballon à l'arrêt, **profil horaire des puisages** et des débuts de charge, courbe du ballon sur 3 jours avec charges et puisages, et des **conseils** :
+
+| Conseil | Quand |
+|---|---|
+| Eau trop froide certains jours | un puisage a fait descendre le ballon sous la température de douche |
+| Préchauffer avant les douches | la plupart des charges démarrent juste après le pic de douches : créneau de charge proposé pour finir avant le pic |
+| Chauffer l'eau en journée | beaucoup de charges la nuit : créneau solaire (si `pv_power`) ou d'après-midi proposé |
+| Consigne plus basse possible | la plus grosse journée tient largement dans le ballon à consigne − 5 K |
+| Beaucoup de petites charges | plus de 2,5 charges par jour pour une faible montée : hystérésis plus grande |
+| Pertes du ballon élevées | plus de 0,45 K/h à l'arrêt |
+| Montée en température périodique | le ballon n'a pas dépassé 55 °C sur la période |
+
+Les douches et les puisages sont **estimés** à partir de la seule sonde du ballon : eau mitigée disponible ≈ rendement × volume × (T − eau froide) / (40 − eau froide). Les conseils sont des règles simples, pas une garantie.
+
+```yaml
+dhw_showers: true          # panneau ECS (false le masque, ainsi que le panneau Optimisation)
+dhw_advisor: true          # conseils (false les masque)
+tank_volume: 190           # L
+cold_water_temp: 12        # °C
+shower_temp: 40            # °C, eau mitigée
+shower_liters: 50          # L par douche
+dhw_efficiency: 0.8        # part utilisable du ballon (stratification)
+dhw_hysteresis: 10         # K, si l'entité ViCare d'hystérésis n'est pas activée
+dhw_history_days: 14       # jours d'historique analysés
+```
+
+Pour lire l'hystérésis réelle, active l'entité ViCare **Hystérésis d'enclenchement ECS** (`dhw_hysteresis_switch_on`).
 
 ## Mode expert (R290)
 

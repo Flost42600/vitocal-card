@@ -22,6 +22,7 @@ Animated Lovelace card for **Viessmann Vitocal** heat pumps, built on Home Assis
 - **Live animated diagram**: room temperature and setpoint in a house icon colored by comfort, flow/return temperatures shown on the active circuit (floor or DHW tank), outdoor unit, refrigerant circuit (evaporator, compressor, condenser, expansion valve), circulation pump, 3-way valve, DHW tank and underfloor heating/cooling loop.
 - **Animations per operating mode**: floor heating, DHW heating, cooling (reversed cycle), active/passive defrost, preparing/circulation, standby. Fan speed follows compressor modulation, water flow speed follows the volumetric flow.
 - **Optimization tab**: heating curve recommendation with a one-click *Apply* button, daily consumption vs average outdoor temperature, energy signature, COP vs outdoor temperature, compressor starts and cycle length, heat pump vs solar production, monthly summary in kWh and €.
+- **Domestic hot water**: showers available now and before the next reheat, average full charge time and end time of the current charge, detected draw-off habits and preheating tips. Can be turned on or off.
 - **Cooling**: house dew point (average across room sensors) shown on the diagram with the margin to the floor flow temperature, EER, and a cooling version of the Optimization tab (cooling flow vs dew point, cooling signature, EER vs outdoor temperature).
 - **Explained automations** (Home Assistant package included): condensation protection that stops the heat pump for 1 h and restarts it, forecast-anticipated heating curve (disabled by default). The card shows the state of each automation and why it acted.
 - **Expert mode (R290)**: refrigerant circuit state points placed on the diagram (suction, discharge, liquid line, after expansion), saturation temperatures computed from pressures, superheat and subcooling.
@@ -144,6 +145,42 @@ The [`ha/`](ha/) folder contains a documented package (comments in French) to co
 | **Forecast-anticipated heating curve** | **disabled by default**. When the 2 h forecast drops by 2 °C or more, adds 1 to 2 K to the heating curve shift to charge the floor before the cold, then removes it |
 
 Every action writes its reason in plain words (`input_text.pac_*_etat`, Logbook) and the card shows it in the **Automations** panel, with an Enable/Disable button. All thresholds are helpers in **Settings → Helpers** ("PAC · …"). Disable any older condensation or heating curve automation to avoid conflicts.
+
+## Domestic hot water
+
+Below the tiles, the **Domestic hot water** panel shows:
+
+- **showers available** now (icons), litres of mixed water at 40 °C and how many showers remain before the next reheat (setpoint − switch-on hysteresis);
+- **average full charge time** (from reheat to setpoint), measured from the tank sensor history, and during a charge **when the tank will be at temperature**;
+- the most important tip, linking to the Optimization tab.
+
+The **Optimization** tab adds a DHW panel: charges per day and average duration, litres drawn and showers per day, standby loss, **hourly draw-off profile** and charge starts, 3-day tank curve with charges and draw-offs, and **tips**:
+
+| Tip | When |
+|---|---|
+| Water too cold on some days | a draw-off took the tank below the shower temperature |
+| Preheat before showers | most charges start right after the shower peak: a charge slot ending before the peak is suggested |
+| Heat water in the daytime | many charges at night: a solar slot (with `pv_power`) or afternoon slot is suggested |
+| A lower setpoint is possible | the busiest day fits easily in the tank at setpoint − 5 K |
+| Many small charges | more than 2.5 charges a day with a small rise: larger hysteresis |
+| High tank losses | more than 0.45 K/h at rest |
+| Periodic high-temperature cycle | the tank never exceeded 55 °C in the period |
+
+Showers and draw-offs are **estimated** from the single tank sensor: mixed water available ≈ efficiency × volume × (T − cold water) / (40 − cold water). Tips are simple rules, not a guarantee.
+
+```yaml
+dhw_showers: true          # DHW panel (false hides it and the Optimization panel)
+dhw_advisor: true          # tips (false hides them)
+tank_volume: 190           # L
+cold_water_temp: 12        # °C
+shower_temp: 40            # °C, mixed water
+shower_liters: 50          # L per shower
+dhw_efficiency: 0.8        # usable share of the tank (stratification)
+dhw_hysteresis: 10         # K, when the ViCare hysteresis entity is not enabled
+dhw_history_days: 14       # days of history analysed
+```
+
+To read the real hysteresis, enable the ViCare entity **DHW hysteresis switch on** (`dhw_hysteresis_switch_on`).
 
 ## Expert mode (refrigerant circuit, R290)
 
